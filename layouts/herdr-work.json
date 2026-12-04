@@ -4,6 +4,21 @@
     "name": "main",
     "version": "0.1.16"
   },
+  "options": {
+    "system_monitor": {
+      "kind": "switch",
+      "label": "System monitor",
+      "description": "CPU, memory and GPU use at the bottom of the sidebar.",
+      "default": true,
+      "set": {
+        "off": {
+          "sysmon": {
+            "hidden": true
+          }
+        }
+      }
+    }
+  },
   "type": "row",
   "children": [
     {
@@ -48,6 +63,16 @@
               "min": 90
             }
           ]
+        },
+        {
+          "id": "sysmon",
+          "type": "block",
+          "content": {
+            "mod": "sysmon"
+          },
+          "size": {
+            "px": 72
+          }
         },
         {
           "id": "sidebar-footer",

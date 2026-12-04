@@ -1,6 +1,6 @@
 # herdr mods
 
-Mods for the [herdr](https://herdr.dev) app, made to pair with [peerlink](https://github.com/dfunq/peerlink), which lets the Claude Code agents in your herdr panes talk to each other. The **work** mod is a side panel for your work: Jira issues and sprints (grouped by status, assignee or epic; a sub-task shows under "No epic", since its parent is a story), GitHub PRs and issues, view tabs you can drag into your own order (the first one is where the panel opens), a **Send to agent** button that hands a ticket to a running peerlink agent, and a button that opens peerlink's web UI. Its layout, `herdr-work`, puts it beside peerlink's Spaces and Agents panels.
+Mods for the [herdr](https://herdr.dev) app, made to pair with [peerlink](https://github.com/dfunq/peerlink), which lets the Claude Code agents in your herdr panes talk to each other. The **work** mod is a side panel for your work: Jira issues and sprints (grouped by status, assignee or epic; a sub-task shows under "No epic", since its parent is a story), GitHub PRs and issues, view tabs you can drag into your own order (the first one is where the panel opens), a **Send to agent** button that hands a ticket to a running peerlink agent, and a button that opens peerlink's web UI. The **sysmon** mod is a small readout of this computer's CPU, memory and GPU use (with GPU memory where the system reports it; "n/a" when nothing answers), read every 2 seconds and paused while the window is hidden. The layout, `herdr-work`, puts the work panel beside peerlink's Spaces and Agents panels and the system monitor at the bottom of the sidebar, with a **System monitor** switch in herdr's Settings › Look to turn it off.
 
 peerlink installs them: in its web UI, open Settings → **herdr app**, set the herdr mods folder to your clone of this repo (`herdr_mods_source`), and press **Install herdr mods**.
 
@@ -43,6 +43,26 @@ Before 0.2.2, the work panel's block in `herdr-work` had the id `work`, the same
 ```bash
 herdr-app do layout.resize '{"id":"work","weight":1}'
 ```
+
+## Upgrading to 0.3.0: the system monitor
+0.3.0 adds the **sysmon** mod and puts it in `herdr-work`'s sidebar. The installer copies the mod but never replaces a layout you already have, so an existing `herdr-work` doesn't show it. Add it to yours (herdr-app picks up the change at once):
+```bash
+python3 - <<'PY'
+import json, os
+p = os.path.expanduser("~/.config/herdr-app/layouts/herdr-work.json")
+d = json.load(open(p))
+side = next(c for c in d["children"] if c.get("id") == "sidebar")
+ids = [c.get("id") for c in side["children"]]
+if "sysmon" not in ids:
+    at = ids.index("sidebar-footer") if "sidebar-footer" in ids else len(ids)
+    side["children"].insert(at, {"id": "sysmon", "type": "block", "content": {"mod": "sysmon"}, "size": {"px": 72}})
+d.setdefault("options", {})["system_monitor"] = {"kind": "switch", "label": "System monitor",
+    "description": "CPU, memory and GPU use at the bottom of the sidebar.", "default": True,
+    "set": {"off": {"sysmon": {"hidden": True}}}}
+json.dump(d, open(p, "w"), indent=2)
+PY
+```
+Readings: macOS uses `iostat`, `vm_stat` and the GPU's own statistics (`ioreg`, no sudo); Linux uses `/proc` and `nvidia-smi` or an AMD card's sysfs; Windows uses `typeperf` (English counter names) and `nvidia-smi`.
 
 `tokens.json`, `app.json` and logs are never committed (see `.gitignore`).
 
