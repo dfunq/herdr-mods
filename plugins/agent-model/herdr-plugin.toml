@@ -1,22 +1,45 @@
 id = "herdr-mods.agent-model"
 name = "Agent Model"
-version = "0.4.1"
+version = "0.5.0"
 min_herdr_version = "0.9.0"
 description = "Shows each Claude agent's current model and effort as $model and $effort sidebar tokens"
-platforms = ["macos", "linux"]
+platforms = ["macos", "linux", "windows"]
+
+# Each hook comes twice: python3 on macOS and Linux; on Windows, model.cmd finds
+# python3, python or py -3 (herdr runs argv without a shell, so it can't fall back itself).
 
 # Start the watcher once the server is up; it sweeps every agent, then
 # refreshes whenever a transcript changes (catches /model with no reply yet).
 [[startup]]
 command = ["python3", "model.py", "--watch"]
+platforms = ["macos", "linux"]
+
+[[startup]]
+command = ["cmd", "/d", "/c", "model.cmd", "--watch"]
+platforms = ["windows"]
 
 # Re-check whenever an agent starts or finishes a turn.
 [[events]]
 on = "pane.agent_status_changed"
 command = ["python3", "model.py"]
+platforms = ["macos", "linux"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["cmd", "/d", "/c", "model.cmd"]
+platforms = ["windows"]
 
 [[actions]]
 id = "refresh"
 title = "Refresh agent models"
 contexts = ["workspace"]
 command = ["python3", "model.py"]
+platforms = ["macos", "linux"]
+
+# herdr refuses two actions with one id, even on different platforms.
+[[actions]]
+id = "refresh-windows"
+title = "Refresh agent models"
+contexts = ["workspace"]
+command = ["cmd", "/d", "/c", "model.cmd"]
+platforms = ["windows"]

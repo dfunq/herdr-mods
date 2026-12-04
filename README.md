@@ -12,9 +12,9 @@ peerlink installs them: in its web UI, open Settings → **herdr app**, set the 
 ## Optional: agent-model (a herdr plugin)
 `plugins/agent-model/` is a plugin for the herdr terminal app, not a herdr-app mod. It shows each Claude agent's model and effort as `$model` and `$effort` tokens in herdr's sidebar, and keeps them current after `/model` and `/effort`. It's **off by default**: Install herdr mods doesn't copy `plugins/`, so nothing runs until you install it yourself:
 ```bash
-herdr plugin install dfunq/herdr-mods/plugins/agent-model --ref v0.2.0
+herdr plugin install dfunq/herdr-mods/plugins/agent-model --ref v0.3.1
 ```
-Then put `$model` and `$effort` in your herdr sidebar format. To turn it off: `herdr plugin disable herdr-mods.agent-model`, or `uninstall` to remove it.
+Then put `$model` and `$effort` in your herdr sidebar format. It needs Python 3: `python3` on macOS and Linux; on Windows it uses the first of `python3`, `python` or `py -3` that works, and its refresh action is `refresh-windows`. To turn it off: `herdr plugin disable herdr-mods.agent-model`, or `uninstall` to remove it.
 
 **You only need one of the two.** peerlink's own Agents panel already shows each agent's model and effort when you hover over its row. Use this plugin if you'd rather see them in herdr's terminal sidebar.
 
