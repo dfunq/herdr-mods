@@ -9,6 +9,16 @@ peerlink installs them: in its web UI, open Settings → **herdr app**, set the 
 - Files it replaces are copied to `~/.peerlink/backups/herdr-mods-<time>/` first. They don't go beside the mod, because herdr-app would load a backup folder in `mods/` as another mod.
 - `_home/`: copied into your home folder. Here that's `~/.herdr-jira/stt.py`, which the work mod runs for dictation.
 
+## The peerlink mod
+
+The **peerlink** mod shows peerlink beside herdr's own spaces and agents lists: what waits for your yes (approvals, with Approve and Deny), the rest of your inbox, each space's lead and the open tasks. It has three actions:
+- **New agent…** opens a Claude session as a new tab in the current space, marked as a peerlink agent. It uses `~/.claude/agents/<name>.md` when there is one, and works without pairing: it's you starting a terminal.
+- **Set lead…** and **Link…** act as you, so they need a pairing.
+
+To pair, press **Pair with peerlink**. The panel shows a 6-digit code, and peerlink asks you on Touch ID (or with Approve/Deny in your chat channel). Approve only if the prompt shows the same code. The pairing lives in memory only: it ends when herdr-app quits, when peerlink restarts, after 12 hours unused, or when you press Unpair (here, or in peerlink's web UI under Controls → Paired devices). Turning on auto-approve, changing the worker cap or night guard, and approving a rule ask you on Touch ID or in chat again, every time.
+
+It needs a peerlink with owner pairing. It opens on the left the first time; it's also in the command palette as **peerlink**. The older `peerlink-spaces` and `peerlink-agents` panels stay until peerlink's herdr-first release removes them.
+
 ## Optional: agent-model (a herdr plugin)
 `plugins/agent-model/` is a plugin for the herdr terminal app, not a herdr-app mod. It shows each Claude agent's model and effort as `$model` and `$effort` tokens in herdr's sidebar, and keeps them current after `/model` and `/effort`. It's **off by default**: Install herdr mods doesn't copy `plugins/`, so nothing runs until you install it yourself:
 ```bash
