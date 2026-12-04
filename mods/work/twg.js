@@ -5,26 +5,47 @@
 import { exec, home, window } from "herdr";
 
 // Errors the panel shows its own screen for.
-export const NO_TWG = "no-twg", NO_LOGIN = "no-login";
+export const NO_TWG = "no-twg", NO_LOGIN = "no-login", TIMEOUT = "twg-timeout";
+// A write gets longer than a read: giving up on one leaves it unclear whether it happened.
+export const WRITE_MS = 60000;
 
 // herdr-app starts programs with the login shell's PATH, but twg's installer puts it in a folder
 // a profile may not list yet: try PATH first, then the installer's own folder.
 const candidates = () => window().platform === "windows"
-  ? ["twg", `${home()}\\AppData\\Local\\Programs\\twg\\bin\\twg.exe`]
+  ? ["twg", `${home()}\\AppData\\Local\\Programs\\twg\\bin\\twg.exe`, `${home()}\\AppData\\Local\\Programs\\twg-msi\\twg.exe`]
   : ["twg", `${home()}/.local/bin/twg`];
 let bin = null;
 
+// exec rejects both when a program can't start and when it runs past its timeout; only the first means "not there".
+// A program that can't start fails at once, so a rejection near the limit is a timeout whatever its wording.
+const timedOut = (e, started, timeout) => /tim(ed|e) ?out/i.test(String(e?.message || e)) || Date.now() - started >= timeout * 0.9;
+
+// Which twg to run, found once with a harmless `--version`: the real command then runs exactly once, so a
+// slow write is never repeated from another path.
+async function findBin() {
+  if (bin) return bin;
+  for (const b of candidates()) {
+    const started = Date.now();
+    try { await exec(b, ["--version"], { timeout: 10000 }); return bin = b; }
+    catch (e) { if (timedOut(e, started, 10000)) return bin = b; }
+  }
+  throw new Error(NO_TWG);
+}
+
 const AUTH = /not (logged|signed) in|no (credentials|login|auth)|log ?in required|twg (setup|login)|unauthori[sz]ed|\b401\b|expired.*(token|login|session)|re-?authenticate|consent/i;
 
-// Runs twg with JSON output and returns its parsed answer. Throws Error(NO_TWG) when twg can't start,
-// Error(NO_LOGIN) when it is signed out, else Error(<twg's message>).
+// Runs twg once with JSON output and returns its parsed answer. Throws Error(NO_TWG) when twg can't start,
+// Error(TIMEOUT) when it didn't answer in time (a write may still have happened), Error(NO_LOGIN) when it is
+// signed out, else Error(<twg's message>).
 export async function twg(args, timeout = 30000) {
-  const full = ["-o", "json", "--output-summary", "none", ...args];
-  let r = null;
-  for (const b of bin ? [bin] : candidates()) {
-    try { r = await exec(b, full, { timeout }); bin = b; break; } catch {}
+  const b = await findBin(), started = Date.now();
+  let r;
+  try { r = await exec(b, ["-o", "json", "--output-summary", "none", ...args], { timeout }); }
+  catch (e) {
+    if (timedOut(e, started, timeout)) throw new Error(TIMEOUT);
+    bin = null; // moved or removed since: look again next time
+    throw new Error(NO_TWG);
   }
-  if (!r) throw new Error(NO_TWG);
   let body = null;
   try { body = JSON.parse(r.stdout); } catch {}
   const err = body?.error || (body?.ok === false ? body : null);
@@ -96,9 +117,12 @@ export async function getIssue(key, fields, full = false) {
   if (!issue?.key) throw new Error(`Jira has no ${key}`);
   if (full) {
     const f = issue.fields, rf = issue.renderedFields = { ...(issue.renderedFields || {}) };
-    rf.description ||= toHtml(f.description);
+    rf.description = rf.description ? cleanHtml(rf.description) : toHtml(f.description);
     const cs = f.comment?.comments || [];
-    rf.comment = { comments: cs.map((c, i) => ({ body: rf.comment?.comments?.[i]?.body || c.renderedBody || toHtml(c.body) })) };
+    rf.comment = { comments: cs.map((c, i) => {
+      const html = rf.comment?.comments?.[i]?.body || c.renderedBody;
+      return { body: html ? cleanHtml(html) : toHtml(c.body) };
+    }) };
   }
   return issue;
 }
@@ -111,17 +135,35 @@ export async function transitions(key) {
   return all.map(t => t.to ? t : { ...t, to: { name: t.toName || t.name, statusCategory: { key: CATEGORY[String(t.category || "").toLowerCase()] } } });
 }
 
-export const transition = (key, id) => twg(["jira", "workitem", "transition", "--id", key, "--transition-id", String(id)]);
+export const transition = (key, id) => twg(["jira", "workitem", "transition", "--id", key, "--transition-id", String(id)], WRITE_MS);
 
-export const comment = (key, text) => twg(["jira", "workitem", "comment", "create", "--issue-id", key, "--body", text, "--body-format", "plain"]);
+export const comment = (key, text) => twg(["jira", "workitem", "comment", "create", "--issue-id", key, "--body", text, "--body-format", "plain"], WRITE_MS);
 
 // ---- Jira text → HTML for the detail view ----
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// Anyone who can write to a ticket writes this HTML: only plain formatting tags stay, without attributes
+// (so no remote images, styles or scripts); a link keeps its address when it's a web, mail or site link.
+const TAGS = new Set("p div br hr ul ol li a h1 h2 h3 h4 h5 h6 pre code blockquote table thead tbody tr th td span strong b em i s del u sub sup".split(" "));
+const safeHref = u => /^(https?:\/\/|mailto:|\/(?!\/))/i.test(String(u || "").trim());
+export function cleanHtml(html) {
+  const s = String(html).replace(/<!--[\s\S]*?(-->|$)/g, "").replace(/<(script|style)\b[\s\S]*?(<\/\1\s*>|$)/gi, "");
+  const text = t => t.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  let out = "", at = 0;
+  for (const m of s.matchAll(/<(\/?)([a-z][a-z0-9]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>/gi)) {
+    out += text(s.slice(at, m.index)); at = m.index + m[0].length;
+    const tag = m[2].toLowerCase();
+    if (!TAGS.has(tag)) continue;
+    const href = tag === "a" && !m[1] ? m[3].match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i) : null;
+    const url = href ? (href[1] ?? href[2] ?? href[3]).trim() : "";
+    out += `<${m[1]}${tag}${url && safeHref(url) ? ` href="${text(url).replace(/"/g, "&quot;")}"` : ""}>`;
+  }
+  return out + text(s.slice(at));
+}
 export function toHtml(v) {
   if (v == null || v === "") return "";
   if (typeof v === "object") return v.type === "doc" ? adf(v) : "";
   const s = String(v);
-  if (/<\/?(p|div|br|ul|ol|li|a|h\d|pre|code|table|span|strong|em)\b/i.test(s)) return s;
+  if (/<\/?(p|div|br|ul|ol|li|a|h\d|pre|code|table|span|strong|em)\b/i.test(s)) return cleanHtml(s);
   return s.split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
 }
 // Atlassian Document Format, the common nodes; anything else keeps its text.
@@ -131,7 +173,7 @@ function adf(n) {
   switch (n.type) {
     case "doc": return kids();
     case "paragraph": return `<p>${kids()}</p>`;
-    case "heading": return `<h${n.attrs?.level || 3}>${kids()}</h${n.attrs?.level || 3}>`;
+    case "heading": { const h = Math.min(6, Math.max(1, Math.trunc(Number(n.attrs?.level)) || 3)); return `<h${h}>${kids()}</h${h}>`; }
     case "bulletList": return `<ul>${kids()}</ul>`;
     case "orderedList": return `<ol>${kids()}</ol>`;
     case "listItem": return `<li>${kids()}</li>`;
@@ -141,7 +183,7 @@ function adf(n) {
     case "hardBreak": return "<br>";
     case "mention": return esc(n.attrs?.text || "@someone");
     case "emoji": return esc(n.attrs?.text || n.attrs?.shortName || "");
-    case "inlineCard": case "blockCard": return n.attrs?.url ? `<a href="${esc(n.attrs.url)}">${esc(n.attrs.url)}</a>` : "";
+    case "inlineCard": case "blockCard": return safeHref(n.attrs?.url) ? `<a href="${esc(n.attrs.url)}">${esc(n.attrs.url)}</a>` : "";
     case "text": {
       let t = esc(n.text || "");
       for (const m of n.marks || []) {
@@ -149,7 +191,7 @@ function adf(n) {
         else if (m.type === "em") t = `<em>${t}</em>`;
         else if (m.type === "code") t = `<code>${t}</code>`;
         else if (m.type === "strike") t = `<s>${t}</s>`;
-        else if (m.type === "link" && m.attrs?.href) t = `<a href="${esc(m.attrs.href)}">${t}</a>`;
+        else if (m.type === "link" && safeHref(m.attrs?.href)) t = `<a href="${esc(m.attrs.href)}">${t}</a>`;
       }
       return t;
     }

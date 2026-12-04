@@ -3,7 +3,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys, prsForKey, prColor, openUrl, shown, loadAgentNames, agentName, liveAgents } from "./github.js";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
-import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN } from "./twg.js";
+import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window } from "herdr";
 
 const STRIP = 48;
@@ -43,7 +43,13 @@ async function openPeerlink() {
   if (r.code !== 0) notify({ title: "peerlink", body: (r.stderr || r.stdout || "").trim().split("\n").pop() || "Couldn't open peerlink", level: "warning" });
 }
 // A twg failure as the panel words it: the two sign-in states get their own screen.
-const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg login in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)." : m; };
+const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg login in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)."
+  : m === TIMEOUT ? "twg didn't answer in time." : m; };
+// A write that failed may still have happened (twg stopped answering, or its answer was lost), so the issue is
+// read again and the message says to look before repeating it. The panel waits a little longer than twg's own limit.
+const WRITE_WAIT = WRITE_MS + 15000;
+const whyWrite = e => { const m = String(e?.message || e); return m === TIMEOUT || /in time|can't be read/.test(m)
+  ? "Jira didn't answer in time. The change may have gone through: check the issue before trying again." : why(e); };
 
 function typeIcon(type) {
   const n = (type?.name || "").toLowerCase();
@@ -217,7 +223,7 @@ export default class Jira extends View {
         } catch (e) {
           if (stale()) return;
           const m = String(e?.message || e);
-          if (m === NO_TWG || m === NO_LOGIN) clear(m); else fail(m);
+          if (m === NO_TWG || m === NO_LOGIN) clear(m); else fail(why(e));
           return;
         }
         if (stale()) return;
@@ -449,8 +455,8 @@ export default class Jira extends View {
   doTransition(tr, cx) {
     this.busyWrite = true; cx.notify();
     cx.spawn(async cx => {
-      try { await timed(cx, jiraTransition(this.detailKey, tr.id)); this.statusMenu = false; this.loadDetail(cx); }
-      catch (e) { this.writeError = why(e); }
+      try { await timed(cx, jiraTransition(this.detailKey, tr.id), WRITE_WAIT); this.statusMenu = false; this.loadDetail(cx); }
+      catch (e) { this.writeError = whyWrite(e); this.statusMenu = false; this.loadDetail(cx); }
       this.busyWrite = false; cx.notify();
     });
   }
@@ -460,8 +466,8 @@ export default class Jira extends View {
     this.stopDictation();
     this.busyWrite = true; this.writeError = null; cx.notify();
     cx.spawn(async cx => {
-      try { await timed(cx, jiraComment(this.detailKey, text)); this.commentBox.set_value(""); this.loadDetail(cx); }
-      catch (e) { this.writeError = why(e); }
+      try { await timed(cx, jiraComment(this.detailKey, text), WRITE_WAIT); this.commentBox.set_value(""); this.loadDetail(cx); }
+      catch (e) { this.writeError = whyWrite(e); this.loadDetail(cx); }
       this.busyWrite = false; cx.notify();
     });
   }
