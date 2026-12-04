@@ -34,5 +34,5 @@ Both must print nothing. (`ABC-123` is the made-up placeholder the panel shows; 
    git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
    gh release create vX.Y.Z --title X.Y.Z --notes "<what changed for users>"
    ```
-4. There's no CI. Check the JS with `node --input-type=module --check < mods/work/main.js` (and `github.js`), and Python with `python3 -m py_compile`.
+4. There's no CI. Check the JS with `node --input-type=module --check < mods/work/main.js` (and `github.js`), and Python with `python3 -m py_compile`. The agent-model plugin has tests, Windows branches included: `python3 -m unittest discover -s plugins/agent-model`.
 5. Live-checking a mod change needs Install herdr mods pressed by the owner, or a copy into `~/.config/herdr-app/mods/work/` for a quick look. A later install overwrites that copy.
