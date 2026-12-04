@@ -4,13 +4,16 @@
   model.py          refresh once (all agents, or the pane in HERDR_PLUGIN_EVENT_JSON)
   model.py --watch  start a background watcher that refreshes when a transcript changes
                     (needed because /model and /effort don't change agent status)
+
+On Windows there is no fork: --watch starts a detached copy of itself with --serve instead.
 """
 import glob, json, os, re, signal, subprocess, sys, time
 
 HERDR = os.environ.get("HERDR_BIN_PATH", "herdr")
-PROJECTS = os.path.expanduser("~/.claude/projects")
+PROJECTS = os.path.join(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"), "projects")
 STATE = os.environ.get("HERDR_PLUGIN_STATE_DIR") or os.path.dirname(os.path.abspath(__file__))
 PIDFILE = os.path.join(STATE, "watch.pid")
+LOCKFILE = os.path.join(STATE, "watch.lock")  # Windows: its locks are mandatory, so not the pid file
 
 # `/model sonnet` writes: <local-command-stdout>Set model to `Sonnet 5.5` ...
 SET_MODEL = re.compile(r"Set model to `?([A-Za-z]+)")
@@ -27,7 +30,9 @@ REPORTED = {}  # pane id -> the tokens herdr last took from us
 def herdr(*args):
     """herdr's JSON answer, or None when it can't be reached or says something else."""
     try:
-        out = subprocess.run([HERDR, *args], capture_output=True, text=True, timeout=10)
+        # herdr writes utf-8; Windows would otherwise decode it with the ANSI code page and fail
+        out = subprocess.run([HERDR, *args], capture_output=True, timeout=10,
+                             encoding="utf-8", errors="replace")
         return json.loads(out.stdout) if out.stdout.strip().startswith("{") else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
@@ -132,38 +137,54 @@ def watch():
                 seen.pop(gone, None); REPORTED.pop(gone, None)  # a pane id can come back as a new pane
             for pane_id, path in found:
                 try:
-                    mtime = os.path.getmtime(path)
+                    st = os.stat(path)
                 except OSError:
                     continue
-                if seen.get(pane_id) != (path, mtime):
-                    seen[pane_id] = (path, mtime)
+                # size as well as mtime: NTFS can be slow to move the mtime of a file still open for append
+                if seen.get(pane_id) != (path, st.st_mtime, st.st_size):
+                    seen[pane_id] = (path, st.st_mtime, st.st_size)
                     report(pane_id, path)
         time.sleep(3)
 
 
+def take_lock(f):
+    """Lock f for as long as this process (or its forked children) lives.
+
+    True when we hold it, False when another watcher does, None on a filesystem without locks.
+    A pid alone proves nothing (pids get reused, and on Windows os.kill(pid, 0) sends Ctrl+C);
+    the lock goes when its holder dies.
+    """
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except (BlockingIOError, PermissionError):  # msvcrt says EACCES
+        return False
+    except OSError as e:
+        if os.name == "nt" and e.errno == 36:  # or EDEADLOCK, after its retries
+            return False
+        return None
+
+
+def write_pid(lock):
+    """The pid is for people; the lock is what counts."""
+    lock.seek(0); lock.truncate(); lock.write(str(os.getpid())); lock.flush()
+
+
 def start_watcher():
-    """Fork a detached watcher unless one is already running."""
+    """Start a detached watcher unless one is already running."""
     global _lock
     os.makedirs(STATE, exist_ok=True)
-    try:
-        import fcntl
-    except ImportError:  # no file locks here: trust the pid in the file
-        fcntl = None
-        try:
-            os.kill(int(open(PIDFILE).read()), 0)
-            return
-        except (OSError, ValueError):
-            pass
-    if fcntl:
-        # The running watcher holds a lock on the pid file for its whole life. A pid alone proves
-        # nothing (pids get reused); the lock goes when its holder dies. Forked children keep it.
-        _lock = open(PIDFILE, "a+")
-        try:
-            fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        except OSError:
-            pass  # a filesystem without locks: carry on unlocked
+    if os.name == "nt":
+        return spawn_windows()
+    _lock = open(PIDFILE, "a+")
+    if take_lock(_lock) is False:
+        return
     if os.fork():
         return
     os.setsid()
@@ -171,22 +192,48 @@ def start_watcher():
         os._exit(0)
     devnull = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
-        if not _lock or fd != _lock.fileno():
+        if fd != _lock.fileno():
             os.dup2(devnull, fd)
-    if _lock:  # the pid is for people; the lock is what counts
-        _lock.seek(0); _lock.truncate(); _lock.write(str(os.getpid())); _lock.flush()
-    else:
-        with open(PIDFILE, "w") as f:
-            f.write(str(os.getpid()))
+    write_pid(_lock)
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     watch()
 
 
-_lock = None  # the watcher's hold on the pid file
+# CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW, and out of herdr's job so it outlives this command
+WIN_DETACH = 0x00000200 | 0x08000000
+WIN_BREAKAWAY = 0x01000000
+
+
+def spawn_windows():
+    """Windows has no fork: run `model.py --serve` as a detached process and return at once."""
+    cmd = [sys.executable, os.path.abspath(__file__), "--serve"]
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                 close_fds=True, cwd=STATE)
+    try:
+        subprocess.Popen(cmd, creationflags=WIN_DETACH | WIN_BREAKAWAY, **quiet)
+    except OSError:  # herdr's job doesn't allow breakaway: start it inside the job
+        subprocess.Popen(cmd, creationflags=WIN_DETACH, **quiet)
+
+
+def serve():
+    """The Windows watcher process: one at a time, held by the lock."""
+    global _lock
+    os.makedirs(STATE, exist_ok=True)
+    _lock = open(LOCKFILE, "a+")
+    if take_lock(_lock) is False:
+        return
+    with open(PIDFILE, "w") as f:
+        f.write(str(os.getpid()))
+    watch()
+
+
+_lock = None  # the watcher's hold on its lock file (the pid file, or watch.lock on Windows)
 
 
 if __name__ == "__main__":
-    if "--watch" in sys.argv:
+    if "--serve" in sys.argv:
+        serve()
+    elif "--watch" in sys.argv:
         start_watcher()
     else:
         refresh()
