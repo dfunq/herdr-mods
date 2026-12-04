@@ -106,6 +106,29 @@ const ticketLine = (issue, site) => {
   return `Jira ${issue.key} (${[f.issuetype?.name, f.status?.name, f.priority?.name].filter(Boolean).join(", ")}): ${f.summary || ""}${site ? ` - ${site}/browse/${issue.key}` : ""}`;
 };
 
+// hc send pastes the text, presses Enter and reports whether the agent started a turn on it.
+// When it didn't (started: false), the Enter can have been taken into the paste (seen on Windows): the text,
+// or a "[Pasted text]" block, sits in the agent's input until its next message. Then this presses Enter once,
+// only if the text is there in the input and the agent isn't on a question, and checks the agent got going.
+async function submitIfStuck(cx, address, text, turn) {
+  const facts = async () => { try { const r = await hc(["get", "--json", address]); return JSON.parse(r.stdout || "{}"); } catch { return {}; } };
+  const going = f => f.status?.state === "working" || (turn != null && (f.turn ?? 0) > turn);
+  await cx.sleep(800);
+  let f = await facts();
+  if (going(f)) return "started";
+  if (f.status?.state === "blocked") return "blocked";
+  const screen = ((await hc(["read", address])).stdout || "").split(/\r?\n/).filter(l => l.trim());
+  // The input is the last prompt line down; without one, the bottom of the screen.
+  let at = -1;
+  screen.forEach((l, i) => { if (/^\s*[❯>]\s/.test(l)) at = i; });
+  const input = (at >= 0 ? screen.slice(at) : screen.slice(-12)).join("\n").toLowerCase();
+  const tail = text.trim().split("\n").pop().trim().slice(0, 24).toLowerCase();
+  if (!/\[Pasted text/i.test(input) && !(tail && input.includes(tail))) return "not in its input";
+  await hc(["keys", address, "enter"]);
+  for (let i = 0; i < 8; i++) { await cx.sleep(500); if (going(f = await facts())) return "started after enter"; }
+  return "still not started after enter";
+}
+
 function ago(iso) {
   const m = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
   return m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
@@ -251,9 +274,21 @@ export default class Jira extends View {
     this.sending = true; this.sendError = null; cx.notify();
     cx.spawn(async cx => {
       try {
-        const r = await hc(["send", target.address, text]);
+        const r = await hc(["send", "--json", target.address, text]);
         sendLog(`send ${this.sendIssue.key} -> ${target.name} (${target.address}) code=${r.code} out=${(r.stdout || "").trim()} err=${(r.stderr || "").trim()}`);
         if (r.code !== 0) { this.sendError = (r.stderr || r.stdout || "Send failed").trim(); return; }
+        let out = {};
+        try { out = JSON.parse(r.stdout || "{}"); } catch {}
+        if (out.started === false) {
+          const how = await submitIfStuck(cx, target.address, text, out.turn);
+          sendLog(`send ${this.sendIssue.key}: not started, ${how}`);
+          if (how !== "started" && how !== "started after enter") {
+            this.sendError = how === "blocked"
+              ? `${target.name} is waiting on a question in its pane. Answer it there, then send again.`
+              : `Typed into ${target.name}, but it didn't start on it. Check its pane before sending again.`;
+            return;
+          }
+        }
         notify({ title: `Sent ${this.sendIssue.key} to ${target.name}`, body: extra || this.sendIssue.summary || "", level: "info", timeout: 4000 });
         closeOverlay(this.overlay);
       } catch (e) {
