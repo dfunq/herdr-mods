@@ -20,7 +20,7 @@ Then put `$model` and `$effort` in your herdr sidebar format. It needs Python 3:
 
 ## On a new machine
 1. Clone the repo, set `herdr_mods_source` to the clone, and press **Install herdr mods**. To update later, `git pull` and press it again.
-2. Jira: the panel uses your own login to Atlassian's [Teamwork Graph CLI](https://github.com/atlassian/twg-cli), `twg`, the way the GitHub tab uses `gh`. Install it ([guide](https://developer.atlassian.com/cloud/twg-cli/getting-started/installation/)); its installer signs you in and asks which Jira site to use. Later, `twg setup` signs in again and `twg setup default-site` switches the site. Until twg is installed and signed in, the Jira tab says what to run.
+2. Jira: the panel uses your own login to Atlassian's [Teamwork Graph CLI](https://github.com/atlassian/twg-cli), `twg`, the way the GitHub tab uses `gh`. Install it ([guide](https://developer.atlassian.com/cloud/twg-cli/getting-started/installation/)); its installer signs you in and asks which Jira site to use. Later, `twg login` signs in again and `twg setup default-site` switches the site. Until twg is installed and signed in, the Jira tab says what to run.
    In the panel's Settings, list your project keys (e.g. `ABC`): they scope the Sprint tab and PR-to-ticket linking. Empty means every project.
 3. GitHub: the panel uses your own `gh` login (`gh auth login`).
 

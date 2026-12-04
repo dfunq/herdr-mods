@@ -30,7 +30,8 @@ export async function twg(args, timeout = 30000) {
   const err = body?.error || (body?.ok === false ? body : null);
   if (r.code !== 0 || err) {
     const msg = (typeof err === "string" ? err : err?.message || err?.code || "") || (r.stderr || r.stdout || `twg exited ${r.code}`).trim().split("\n").pop();
-    if (AUTH.test(msg) || AUTH.test(r.stderr || "") || r.code === 20) throw new Error(NO_LOGIN);
+    // Signed out: twg answers { ok: false, error: { code: "AUTH_REQUIRED", statusCode: 401 } } and exits 77.
+    if (/^AUTH_|CONSENT/.test(err?.code || "") || err?.statusCode === 401 || AUTH.test(msg) || AUTH.test(r.stderr || "")) throw new Error(NO_LOGIN);
     throw new Error(String(msg));
   }
   if (!body) throw new Error("twg sent an answer that can't be read");
@@ -39,19 +40,23 @@ export async function twg(args, timeout = 30000) {
 
 // ---- shape: twg rows → Jira REST issues ----
 const TOP = new Set(["key", "id", "self", "url", "ari", "renderedFields", "fields", "changelog", "comments", "remoteLinks"]);
-// twg's compact rows put fields at the top level (issue.summary); REST nests them (issue.fields.summary).
-export function asIssue(raw) {
+// twg puts an issue's fields at the top level (issue.summary); REST nests them (issue.fields.summary).
+// `site` is the host twg answered for (its request.site), e.g. your-site.atlassian.net.
+export function asIssue(raw, site) {
   if (!raw || typeof raw !== "object") return null;
-  if (raw.fields && typeof raw.fields === "object") return { ...raw, fields: { ...raw.fields, issuetype: raw.fields.issuetype || raw.fields.issueType } };
+  const at = site ? `https://${String(site).replace(/^https?:\/\//, "")}` : undefined;
+  if (raw.fields && typeof raw.fields === "object") return { ...raw, site: at, fields: { ...raw.fields, issuetype: raw.fields.issuetype || raw.fields.issueType } };
   const fields = {};
   for (const [k, v] of Object.entries(raw)) if (!TOP.has(k)) fields[k] = v;
   fields.issuetype ||= fields.issueType;
   if (Array.isArray(raw.comments) && !fields.comment) fields.comment = { comments: raw.comments, total: raw.comments.length };
-  return { key: raw.key, id: raw.id, url: raw.url, fields, renderedFields: raw.renderedFields };
+  return { key: raw.key, id: raw.id, url: raw.url, site: at, fields, renderedFields: raw.renderedFields };
 }
 
-// The site (https://x.atlassian.net) an issue lives on, from its browse link.
-export const siteOf = issue => { try { return new URL(issue?.url || issue?.self).origin; } catch { return null; } };
+// The site (https://x.atlassian.net) an issue lives on: twg's request.site, else its browse link
+// (never `self`, which points at api.atlassian.com).
+export const siteOf = issue => { if (issue?.site) return issue.site; try { return new URL(issue?.url).origin; } catch { return null; } };
+const siteIn = body => body?.request?.site || null;
 
 const list = d => Array.isArray(d) ? d : null;
 const issuesOf = body => list(body?.data?.issues) || list(body?.issues) || list(body?.data?.items?.map(x => x?.data)) || list(body?.data) || [];
@@ -73,7 +78,7 @@ export async function search(jql, fields, max) {
   for (;;) {
     const page = Math.min(100, max - found.length);
     const body = await twg(["jira", "workitem", "query", "--jql", jql, "--fields", fields, "--limit", String(page), ...(after ? ["--after", after] : [])]);
-    const got = issuesOf(body).map(asIssue).filter(Boolean);
+    const got = issuesOf(body).map(i => asIssue(i, siteIn(body))).filter(Boolean);
     found.push(...got);
     after = nextCursor(body);
     if (!after || !got.length) break;
@@ -87,7 +92,7 @@ export async function getIssue(key, fields, full = false) {
   const body = await twg(["jira", "workitem", "get", key, "--fields", fields, ...(full ? ["--comments"] : [])]);
   const d = body?.data;
   const raw = d?.items ? d.items[0]?.data : Array.isArray(d) ? d[0] : d ?? body;
-  const issue = asIssue(raw);
+  const issue = asIssue(raw, siteIn(body));
   if (!issue?.key) throw new Error(`Jira has no ${key}`);
   if (full) {
     const f = issue.fields, rf = issue.renderedFields = { ...(issue.renderedFields || {}) };
@@ -98,9 +103,12 @@ export async function getIssue(key, fields, full = false) {
   return issue;
 }
 
+// twg gives { id, name, toName, category }; the status menu reads REST's { id, name, to: { name, statusCategory } }.
+const CATEGORY = { "to do": "new", "in progress": "indeterminate", done: "done" };
 export async function transitions(key) {
   const body = await twg(["jira", "workitem", "transitions", "query", "--id", key]);
-  return list(body?.data?.transitions) || list(body?.transitions) || list(body?.data) || [];
+  const all = list(body?.data?.transitions) || list(body?.transitions) || list(body?.data) || [];
+  return all.map(t => t.to ? t : { ...t, to: { name: t.toName || t.name, statusCategory: { key: CATEGORY[String(t.category || "").toLowerCase()] } } });
 }
 
 export const transition = (key, id) => twg(["jira", "workitem", "transition", "--id", key, "--transition-id", String(id)]);

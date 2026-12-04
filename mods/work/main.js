@@ -43,7 +43,7 @@ async function openPeerlink() {
   if (r.code !== 0) notify({ title: "peerlink", body: (r.stderr || r.stdout || "").trim().split("\n").pop() || "Couldn't open peerlink", level: "warning" });
 }
 // A twg failure as the panel words it: the two sign-in states get their own screen.
-const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg setup in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)." : m; };
+const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg login in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)." : m; };
 
 function typeIcon(type) {
   const n = (type?.name || "").toLowerCase();
@@ -904,18 +904,18 @@ export default class Jira extends View {
   body() {
     const t = theme();
     // Same pattern as the GitHub tab with gh: the panel uses your own twg login and never stores one.
-    const hint = (title, lines) => v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
+    const hint = (title, lines, cmd) => v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
       .child(div().text_color(t.foreground).font_semibold().text_size(13).child(title))
       .children(lines.map(l => div().child(l)))
-      .child(div().px(8).py(6).rounded(6).bg(t.surface).border(1).border_color(t.border).text_size(11.5).text_color(t.foreground).child("twg setup"))
+      .child(div().px(8).py(6).rounded(6).bg(t.surface).border(1).border_color(t.border).text_size(11.5).text_color(t.foreground).child(cmd))
       .child(h_flex().gap(8)
         .child(this.action("twg-docs", "Install guide ↗", () => openUrl(TWG_DOCS), false))
         .child(this.action("retry", "Try again", cx => this.load(cx), true)));
     if (this.error === NO_TWG) return hint("Jira needs Atlassian's twg CLI", [
       "The Jira tab reads Jira through twg, Atlassian's Teamwork Graph CLI, signed in as you.",
-      "Install it from the guide, then run this in a terminal to sign in and pick your Jira site:"]);
+      "Install it from the guide. Its installer signs you in and asks for your Jira site; if you skipped that, run:"], "twg setup");
     if (this.error === NO_LOGIN) return hint("Sign in to twg", [
-      "twg is installed but not signed in. Run this in a terminal, sign in in the browser, and pick your Jira site:"]);
+      "twg is installed but not signed in. Run this in a terminal and finish in the browser:"], "twg login");
     if (this.error) return div().p(12).text_size(12).text_color(t.blocked).child(this.error);
     if (!this.issues.length) return div().p(12).text_size(12).text_color(t.dim).child(this.loading ? "Loading…" : "No issues.");
     return v_flex().px(4).pb(8).children(this.grouped().map(g => this.group(g)));
