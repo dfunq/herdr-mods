@@ -504,7 +504,7 @@ export function installGithub(P) {
       body = v_flex()
         .child(heading("INTEGRATIONS"))
         .child(note("Turned-off integrations leave the toolbar and stop refreshing."))
-        .child(item("jira", "Jira", image("mods/work/icons/jira.svg").w(20).h(20), "Your issues and the sprint, via Atlassian sign-in"))
+        .child(item("jira", "Jira", image("mods/work/icons/jira.svg").w(20).h(20), "Your issues and the sprint, via your twg login"))
         .child(item("github", "GitHub", svg(GH_ICON).w(20).h(20).text_color(t.foreground), "Open PRs in watched repos, via your gh login"));
     } else if (this.stTab === "jira") {
       body = v_flex()
@@ -513,11 +513,7 @@ export function installGithub(P) {
         .child(h_flex().w(90).h(30).px(8).mb(16).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.maxInput).flex_1().h_full().text_size(12).text_color(t.foreground)))
         .child(heading("ACCOUNT"))
-        .child(note("Signed in with Atlassian OAuth. Signing out deletes the saved login; the panel then offers Log in again."))
-        .child(h_flex().px(4).gap(8)
-          .child(this.action("st-signout", this.signedOut ? "Signed out" : "Sign out", cx => {
-            exec(window().platform === "windows" ? "python" : "python3", [`${home()}/.herdr-jira/oauth.py`, "logout"]); this.signedOut = true; cx.notify();
-          }, false)));
+        .child(note("Jira uses your own twg login, which your agents share. Manage it in a terminal: twg setup default-site picks the Jira site, twg logout signs out."));
     } else if (this.stTab === "linking") {
       body = v_flex()
         .child(heading("JIRA ↔ GITHUB"))

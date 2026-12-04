@@ -7,7 +7,7 @@ peerlink installs them: in its web UI, open Settings → **herdr app**, set the 
 - `mods/<name>/`: copied to `~/.config/herdr-app/mods/<name>/`.
 - `layouts/*.json`: added to `~/.config/herdr-app/layouts/`, only when that layout isn't there yet. herdr-app saves your own arrangement into it, so it's never replaced.
 - Files it replaces are copied to `~/.peerlink/backups/herdr-mods-<time>/` first. They don't go beside the mod, because herdr-app would load a backup folder in `mods/` as another mod.
-- `_home/`: copied into your home folder. Here that's `~/.herdr-jira/oauth.py` and `stt.py`, which the work mod runs (Jira sign-in and dictation).
+- `_home/`: copied into your home folder. Here that's `~/.herdr-jira/stt.py`, which the work mod runs for dictation.
 
 ## Optional: agent-model (a herdr plugin)
 `plugins/agent-model/` is a plugin for the herdr terminal app, not a herdr-app mod. It shows each Claude agent's model and effort as `$model` and `$effort` tokens in herdr's sidebar, and keeps them current after `/model` and `/effort`. It's **off by default**: Install herdr mods doesn't copy `plugins/`, so nothing runs until you install it yourself:
@@ -20,9 +20,7 @@ Then put `$model` and `$effort` in your herdr sidebar format. It needs Python 3:
 
 ## On a new machine
 1. Clone the repo, set `herdr_mods_source` to the clone, and press **Install herdr mods**. To update later, `git pull` and press it again.
-2. Jira sign-in: put the Atlassian app's id and secret in `~/.herdr-jira/app.json`, as
-   `{ "client_id": "...", "client_secret": "..." }`. Make the file yourself; never paste it in chat. Then sign in from the work panel.
-   If your login reaches more than one Jira site, add `"site": "your-site.atlassian.net"` to pick one; otherwise the first is used.
+2. Jira: the panel uses your own login to Atlassian's [Teamwork Graph CLI](https://github.com/atlassian/twg-cli), `twg`, the way the GitHub tab uses `gh`. Install it ([guide](https://developer.atlassian.com/cloud/twg-cli/getting-started/installation/)); its installer signs you in and asks which Jira site to use. Later, `twg login` signs in again and `twg setup default-site` switches the site. Until twg is installed and signed in, the Jira tab says what to run.
    In the panel's Settings, list your project keys (e.g. `ABC`): they scope the Sprint tab and PR-to-ticket linking. Empty means every project.
 3. GitHub: the panel uses your own `gh` login (`gh auth login`).
 
@@ -30,7 +28,19 @@ Two things the panel assumes can be changed in herdr-app's shared state (`~/.con
 - `"github.root"`: the folder your repos are cloned in, read for the default watch list. `~/.dev` until set.
 - `"jira.sprintField"`: your Jira site's sprint field id, when it isn't the usual `customfield_10020`.
 
-The data folder is still called `~/.herdr-jira/` (it was named when the mod was called jira) so your sign-in carries over. It holds your `app.json`, your login (`tokens.json`) and logs.
+The mod's data folder is still called `~/.herdr-jira/` (it was named when the mod was called jira). It holds `stt.py` and logs.
+
+The panel only runs twg commands that Atlassian's [command catalog](https://developer.atlassian.com/cloud/twg-cli/commands/commands-catalog/) lists as free, never ones that use Rovo Credits: `jira workitem query`, `get`, `transitions query`, `transition` and `comment create`. Status changes and comments are made as your twg user.
+
+## Upgrading to 0.4.0: Jira through twg
+Before 0.4.0 the Jira tab signed in through an Atlassian OAuth app of your own (`~/.herdr-jira/app.json`, `oauth.py` and the saved login in `tokens.json`). 0.4.0 drops that: the panel now uses your twg login, and there's no fallback. To switch:
+1. Install twg and sign in, as in [On a new machine](#on-a-new-machine), step 2. Check it with `twg doctor`.
+2. Press **Install herdr mods**, then quit and reopen herdr-app.
+3. The installer never deletes, so the old sign-in files stay behind. Delete them once Jira loads:
+   ```bash
+   rm -f ~/.herdr-jira/oauth.py ~/.herdr-jira/app.json ~/.herdr-jira/tokens.json ~/.herdr-jira/tokens.lock ~/.herdr-jira/login.pid ~/.herdr-jira/login.log
+   ```
+   On Windows, delete the same files from `%USERPROFILE%\.herdr-jira\`. You can also delete the OAuth app in Atlassian's developer console.
 
 ## Upgrading from the jira mod
 Before 0.1.0 the mod was called **jira**, with a **herdr-jira** layout. The installer adds the new ones but never deletes anything, so switch herdr to the **herdr-work** layout and then remove the old copies:
@@ -64,7 +74,7 @@ PY
 ```
 Readings: macOS uses `iostat`, `vm_stat` and the GPU's own statistics (`ioreg`, no sudo); Linux uses `/proc` and `nvidia-smi` or an AMD card's sysfs; Windows uses `typeperf` (English counter names) and `nvidia-smi`.
 
-`tokens.json`, `app.json` and logs are never committed (see `.gitignore`).
+Logs are never committed (see `.gitignore`).
 
 ## Releases
 Each change goes on its own branch and merges to `main` through a pull request once it's reviewed. `main` can't be force-pushed or deleted. A release bumps `VERSION`, is tagged `vX.Y.Z` on its merge commit, and gets a GitHub release with notes. To install a release rather than the latest `main`, check out its tag in your clone before pressing **Install herdr mods**:

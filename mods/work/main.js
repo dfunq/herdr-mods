@@ -1,8 +1,9 @@
 // Read-only Jira panel: your open issues or the open sprint, plus quick lookup by key or text.
-// Auth: Atlassian OAuth through ~/.herdr-jira/oauth.py (app.json = your OAuth app, tokens.json = the login).
+// Jira: through Atlassian's twg CLI and your own twg login (see twg.js), as the GitHub tab uses gh.
 import { View, div, image, svg } from "gpui-kit";
 import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys, prsForKey, prColor, openUrl, shown, loadAgentNames, agentName, liveAgents } from "./github.js";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
+import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window } from "herdr";
 
 const STRIP = 48;
@@ -31,7 +32,7 @@ const viewJql = view => ({
 const JIRA_VIEWS = ["mine", "sprint", "all"];
 const GROUPINGS = { status: "status", assignee: "assignee", epic: "epic" };
 const EPIC = "#9F8FEF";
-const CONSOLE_URL = "https://developer.atlassian.com/console/myapps/";
+const TWG_DOCS = "https://developer.atlassian.com/cloud/twg-cli/getting-started/installation/";
 // peerlink's web UI, with its own sign-in: peerlink asks on screen, then the browser opens signed in.
 // ~/.peerlink/launch.json (written by peerlink) names its Python and daemon; else the launcher.
 async function openPeerlink() {
@@ -41,13 +42,14 @@ async function openPeerlink() {
     : exec(`${home()}/.peerlink/bin/peerlink`, ["web"], { timeout: 120000 })).catch(e => ({ code: 1, stderr: String(e) }));
   if (r.code !== 0) notify({ title: "peerlink", body: (r.stderr || r.stdout || "").trim().split("\n").pop() || "Couldn't open peerlink", level: "warning" });
 }
-const PY = () => window().platform === "windows" ? "python" : "python3";
-
-async function helper(cmd, timeout = 30000) {
-  const r = await exec(PY(), [`${DIR()}/oauth.py`, cmd], { timeout });
-  try { return JSON.parse(r.stdout.trim().split("\n").pop()); }
-  catch { return { error: (r.stderr || r.stdout || "helper failed").trim().split("\n").pop() }; }
-}
+// A twg failure as the panel words it: the two sign-in states get their own screen.
+const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg login in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)."
+  : m === TIMEOUT ? "twg didn't answer in time." : m; };
+// A write that failed may still have happened (twg stopped answering, or its answer was lost), so the issue is
+// read again and the message says to look before repeating it. The panel waits a little longer than twg's own limit.
+const WRITE_WAIT = WRITE_MS + 15000;
+const whyWrite = e => { const m = String(e?.message || e); return m === TIMEOUT || /in time|can't be read/.test(m)
+  ? "Jira didn't answer in time. The change may have gone through: check the issue before trying again." : why(e); };
 
 function typeIcon(type) {
   const n = (type?.name || "").toLowerCase();
@@ -213,36 +215,20 @@ export default class Jira extends View {
       const fail = msg => { if (jql === this.shownJql && this.issues.length) this.warn = msg; else clear(msg); };
       this.loading = true; cx.notify();
       try {
-        const c = await helper("token");
-        if (stale()) return;
-        if (c.error === "no-app" || c.error === "no-login") { clear(c.error); return; }
-        if (c.error) { fail(c.error); return; }
-        this.site = c.site;
-        const api = `https://api.atlassian.com/ex/jira/${c.cloud_id}/rest/api/3`;
-        const headers = { Authorization: `Bearer ${c.access_token}`, Accept: "application/json" };
         const key = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(query) ? query.toUpperCase() : null;
-        // Jira returns at most 100 issues a page, so a search pages with nextPageToken until the max is reached.
-        const max = jiraMax(), found = [];
-        let token = null, more = false;
-        for (;;) {
-          const url = key
-            ? `${api}/issue/${key}?fields=${fields()}`
-            : `${api}/search/jql?maxResults=${Math.min(100, max - found.length)}&fields=${fields()}&jql=${encodeURIComponent(jql)}`
-              + (token ? `&nextPageToken=${encodeURIComponent(token)}` : "");
-          const r = await timed(cx, fetch(url, { headers }));
-          const body = await r.json().catch(() => ({}));
+        let found, more = false;
+        try {
+          if (key) found = [await timed(cx, getIssue(key, fields()))];
+          else ({ issues: found, more } = await timed(cx, search(jql, fields(), jiraMax()), 60000));
+        } catch (e) {
           if (stale()) return;
-          if (!r.ok) {
-            if (r.status === 401) clear("no-login");
-            else fail((body.errorMessages || []).join(" ") || `Jira returned ${r.status}`);
-            return;
-          }
-          if (key) { found.push(body); break; }
-          found.push(...(body.issues || []));
-          token = body.nextPageToken;
-          if (!token || body.isLast || !(body.issues || []).length) break;
-          if (found.length >= max) { more = true; break; }
+          const m = String(e?.message || e);
+          if (m === NO_TWG || m === NO_LOGIN) clear(m); else fail(why(e));
+          return;
         }
+        if (stale()) return;
+        this.site = siteOf(found[0]) || this.site;
+        const max = jiraMax();
         this.issues = found.slice(0, max).sort(byPriority); this.more = more; this.shownJql = jql;
         this.error = null; this.warn = null; this.at = new Date();
       } catch (e) {
@@ -391,11 +377,9 @@ export default class Jira extends View {
     this.linkBusy++;
     cx.spawn(async cx => {
       try {
-        const c = await helper("token");
-        if (!c.error) for (const k of keys) {
-          const r = await timed(cx, fetch(`https://api.atlassian.com/ex/jira/${c.cloud_id}/rest/api/3/issue/${k}?fields=summary`,
-            { headers: { Authorization: `Bearer ${c.access_token}`, Accept: "application/json" } }));
-          if (r.ok) { this.site ||= c.site; this.linkIssue(k, cx); }
+        for (const k of keys) {
+          const i = await timed(cx, getIssue(k, "summary")).catch(() => null);
+          if (i) { this.site ||= siteOf(i); this.linkIssue(k, cx); }
         }
       } catch {}
       this.linkBusy--; cx.notify();
@@ -437,17 +421,13 @@ export default class Jira extends View {
     const key = this.detailKey, current = () => this.detailKey === key;
     cx.spawn(async cx => {
       try {
-        const c = await helper("token");
-        if (c.error) { if (current()) this.detailError = c.error === "no-login" ? "Sign in from the Jira panel first." : c.error; return; }
-        this.site = c.site;
         const f = `summary,status,assignee,reporter,priority,issuetype,created,updated,description,labels,parent,comment,${sprintField()}`;
-        const r = await timed(cx, fetch(`https://api.atlassian.com/ex/jira/${c.cloud_id}/rest/api/3/issue/${key}?fields=${f}&expand=renderedFields`,
-          { headers: { Authorization: `Bearer ${c.access_token}`, Accept: "application/json" } }));
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) { if (current()) this.detailError = (body.errorMessages || []).join(" ") || `Jira returned ${r.status}`; return; }
+        let body;
+        try { body = await timed(cx, getIssue(key, f, true), 30000); }
+        catch (e) { if (current()) this.detailError = why(e); return; }
+        this.site = siteOf(body) || this.site;
         // Subtasks and an epic's child issues both have this issue as parent.
-        const kids = await timed(cx, fetch(`https://api.atlassian.com/ex/jira/${c.cloud_id}/rest/api/3/search/jql?maxResults=100&fields=summary,status,priority,issuetype,assignee&jql=${encodeURIComponent(`parent = ${key} ORDER BY created ASC`)}`,
-          { headers: { Authorization: `Bearer ${c.access_token}`, Accept: "application/json" } })).then(x => x.ok ? x.json() : {}).catch(() => ({}));
+        const kids = await timed(cx, search(`parent = ${key} ORDER BY created ASC`, "summary,status,priority,issuetype,assignee", 100)).catch(() => ({}));
         body.children = kids.issues || [];
         this.issueCache?.set(key, body);
         if (!current()) return;
@@ -461,33 +441,22 @@ export default class Jira extends View {
     });
   }
 
-  // ---- writes from the issue dialog (need write:jira-work on the OAuth login) ----
-  async jiraCall(cx, method, path, body) {
-    const c = await helper("token");
-    if (c.error) throw new Error(c.error === "no-login" ? "Sign in from the Jira panel first." : c.error);
-    const r = await timed(cx, fetch(`https://api.atlassian.com/ex/jira/${c.cloud_id}/rest/api/3${path}`, {
-      method, headers: { Authorization: `Bearer ${c.access_token}`, Accept: "application/json", "Content-Type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined }));
-    const out = await r.json().catch(() => ({}));
-    if (r.status === 401 || r.status === 403) throw new Error("Jira refused the change. The panel's sign-in needs write:jira-work: add it to your OAuth app, then sign out and back in (Settings → Jira).");
-    if (!r.ok) throw new Error((out.errorMessages || []).concat(Object.values(out.errors || {})).join(" ") || `Jira returned ${r.status}`);
-    return out;
-  }
+  // ---- writes from the issue dialog, as the twg login's user ----
   openStatusMenu(cx) {
     this.statusMenu = !this.statusMenu; this.writeError = null;
     if (!this.statusMenu) { cx.notify(); return; }
     this.transitions = null; cx.notify();
     cx.spawn(async cx => {
-      try { this.transitions = (await this.jiraCall(cx, "GET", `/issue/${this.detailKey}/transitions`)).transitions || []; }
-      catch (e) { this.writeError = String(e?.message || e); this.statusMenu = false; }
+      try { this.transitions = await timed(cx, jiraTransitions(this.detailKey)); }
+      catch (e) { this.writeError = why(e); this.statusMenu = false; }
       cx.notify();
     });
   }
   doTransition(tr, cx) {
     this.busyWrite = true; cx.notify();
     cx.spawn(async cx => {
-      try { await this.jiraCall(cx, "POST", `/issue/${this.detailKey}/transitions`, { transition: { id: tr.id } }); this.statusMenu = false; this.loadDetail(cx); }
-      catch (e) { this.writeError = String(e?.message || e); }
+      try { await timed(cx, jiraTransition(this.detailKey, tr.id), WRITE_WAIT); this.statusMenu = false; this.loadDetail(cx); }
+      catch (e) { this.writeError = whyWrite(e); this.statusMenu = false; this.loadDetail(cx); }
       this.busyWrite = false; cx.notify();
     });
   }
@@ -495,12 +464,10 @@ export default class Jira extends View {
     const text = this.commentBox.value().trim();
     if (!text || this.busyWrite) return;
     this.stopDictation();
-    const doc = { type: "doc", version: 1, content: text.split(/\n{2,}/).map(p => ({ type: "paragraph",
-      content: p.split("\n").flatMap((l, i) => [...(i ? [{ type: "hardBreak" }] : []), ...(l ? [{ type: "text", text: l }] : [])]) })) };
     this.busyWrite = true; this.writeError = null; cx.notify();
     cx.spawn(async cx => {
-      try { await this.jiraCall(cx, "POST", `/issue/${this.detailKey}/comment`, { body: doc }); this.commentBox.set_value(""); this.loadDetail(cx); }
-      catch (e) { this.writeError = String(e?.message || e); }
+      try { await timed(cx, jiraComment(this.detailKey, text), WRITE_WAIT); this.commentBox.set_value(""); this.loadDetail(cx); }
+      catch (e) { this.writeError = whyWrite(e); this.loadDetail(cx); }
       this.busyWrite = false; cx.notify();
     });
   }
@@ -601,30 +568,6 @@ export default class Jira extends View {
         : [div().text_size(12.5).text_color(t.dim).child("No comments yet.")]);
     return v_flex().size_full().bg(t.popover).text_color(t.foreground).child(head).child(this.linkBar())
       .child(h_flex().flex_1().min_h(0).items_stretch().child(main).child(side));
-  }
-
-  login(cx) {
-    if (this.signing) return;
-    cx.spawn(async cx => {
-      this.signing = true; cx.notify();
-      const r = await helper("login", 300000).catch(e => ({ error: String(e?.message || e) }));
-      this.signing = false;
-      if (r.error) { this.error = "no-login"; this.loginError = r.error; cx.notify(); return; }
-      this.loginError = null;
-      this.load(cx);
-    });
-  }
-
-  editApp() {
-    const tpl = '{ "client_id": "paste-client-id", "client_secret": "paste-secret" }';
-    if (window().platform === "windows") {
-      const p = `${DIR()}/app.json`.replace(/\//g, "\\");
-      exec("powershell", ["-NoProfile", "-Command",
-        `if (-not (Test-Path -LiteralPath '${p}')) { Set-Content -LiteralPath '${p}' -Value '${tpl}' -Encoding UTF8 }; Start-Process notepad -ArgumentList '"${p}"'`]);
-    } else {
-      const p = `${DIR()}/app.json`;
-      exec("/bin/sh", ["-c", '[ -e "$1" ] || { umask 077; printf "%s\\n" "$2" > "$1"; }; open -t "$1"', "sh", p, tpl]);
-    }
   }
 
   collapsed() { return (this.size?.width ?? 999) < 90; }
@@ -966,21 +909,19 @@ export default class Jira extends View {
 
   body() {
     const t = theme();
-    if (this.error === "no-login") {
-      return v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
-        .child(div().text_color(t.foreground).font_semibold().text_size(13).child("Sign in to Jira"))
-        .child(this.action("login", this.signing ? "Waiting for browser…" : "Log in with Atlassian", cx => this.login(cx), true))
-        .child(div().text_size(11).text_color(t.dim).child("Opens Atlassian in your browser. Finish there and this panel loads."))
-        .when(!!this.loginError, el => el.child(div().text_size(11.5).text_color(t.blocked).child(this.loginError)));
-    }
-    if (this.error === "no-app") {
-      return v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
-        .child(div().text_color(t.foreground).font_semibold().text_size(13).child("One-time setup"))
-        .child(div().child("Create an OAuth 2.0 app (callback http://localhost:8765/callback, Jira scopes read:jira-work + read:jira-user, and write:jira-work to comment and change status), then paste its client ID and secret."))
-        .child(this.action("console", "1. Open Atlassian developer console", () => openUrl(CONSOLE_URL), false))
-        .child(this.action("edit", "2. Paste client ID + secret", () => this.editApp(), false))
-        .child(this.action("retry", "3. Continue", cx => this.load(cx), true));
-    }
+    // Same pattern as the GitHub tab with gh: the panel uses your own twg login and never stores one.
+    const hint = (title, lines, cmd) => v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
+      .child(div().text_color(t.foreground).font_semibold().text_size(13).child(title))
+      .children(lines.map(l => div().child(l)))
+      .child(div().px(8).py(6).rounded(6).bg(t.surface).border(1).border_color(t.border).text_size(11.5).text_color(t.foreground).child(cmd))
+      .child(h_flex().gap(8)
+        .child(this.action("twg-docs", "Install guide ↗", () => openUrl(TWG_DOCS), false))
+        .child(this.action("retry", "Try again", cx => this.load(cx), true)));
+    if (this.error === NO_TWG) return hint("Jira needs Atlassian's twg CLI", [
+      "The Jira tab reads Jira through twg, Atlassian's Teamwork Graph CLI, signed in as you.",
+      "Install it from the guide. Its installer signs you in and asks for your Jira site; if you skipped that, run:"], "twg setup");
+    if (this.error === NO_LOGIN) return hint("Sign in to twg", [
+      "twg is installed but not signed in. Run this in a terminal and finish in the browser:"], "twg login");
     if (this.error) return div().p(12).text_size(12).text_color(t.blocked).child(this.error);
     if (!this.issues.length) return div().p(12).text_size(12).text_color(t.dim).child(this.loading ? "Loading…" : "No issues.");
     return v_flex().px(4).pb(8).children(this.grouped().map(g => this.group(g)));
