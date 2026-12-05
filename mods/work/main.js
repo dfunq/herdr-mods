@@ -6,7 +6,7 @@ import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } 
 import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./board.js";
 import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
 import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
-import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused } from "herdr";
+import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused, layoutOptions } from "herdr";
 
 const STRIP = 48;
 const DIR = () => `${home()}/.herdr-jira`;
@@ -54,9 +54,10 @@ const whyWrite = e => { const m = String(e?.message || e); return m === TIMEOUT 
   ? "Jira didn't answer in time. The change may have gone through: check the issue before trying again." : why(e); };
 
 // A node of the shown layout by id (layout() is the tree as written, with saved clicks).
-// Preview (Settings › Integrations): each tool opens as a pane in the current tab, split off to the right of its
-// last terminal, instead of in the side panel. A pane is a tab's own: it moves, zooms and closes like any pane.
-export const toolPanes = () => shared("work.panes") === true;
+// The layout's "Tools open in" option (Settings › Look): "panel" (default) shows each tool in the side panel, the
+// same in every space and tab; "pane" opens it as a pane in the current tab, split off to the right of its last
+// terminal. A pane is that tab's own: it moves, zooms and closes like any pane.
+export const toolPanes = () => { try { return layoutOptions()?.tools_open === "pane"; } catch { return false; } };
 const PANE_NAMES = { jira: "Jira", github: "GitHub" };
 // The tool's pane in the shown tab: git's by its mod, Jira's and GitHub's (both the work mod) by the name given them.
 function toolPane(tool) {
@@ -224,7 +225,7 @@ export default class Jira extends View {
     try { this.tool = this.paneTool || localStorage.getItem("jira.tool") || "jira"; } catch { this.tool = "jira"; }
     this.ghInit(cx);
     if (checking()) return;
-    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); else if (c === "panes" && !this.paneTool && !this.boardTab) setShared("work.panes", !toolPanes()); cx.notify(); } });
+    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); cx.notify(); } });
     this.load(cx);
     // Polls only while the window shows; a tick soon after it comes back catches up.
     // The layout's board behind the Terminal | Board switch polls only while it is the one shown.
@@ -1221,7 +1222,7 @@ export default class Jira extends View {
     if (this.prRef) return this.renderPR();
     if (this.ghSettingsMode) return this.renderGhSettings();
     const t = theme();
-    return h_flex().id("root").size_full().bg(this.paneTool ? t.background : t.chrome).text_color(t.foreground)
+    return h_flex().id("root").size_full().bg(t.chrome).text_color(t.foreground)
       // A press that didn't start on a card ends any drag left over (one released outside the window never saw its
       // mouse-up). A card's own press reaches this handler right after the card's, still marked fresh.
       .on_mouse_down("left", (_e, cx) => { const d = this.cardDrag; if (d?.fresh) d.fresh = false; else if (d) { this.cardDrag = null; cx.notify(); } })

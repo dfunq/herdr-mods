@@ -137,6 +137,27 @@
         "from": "root",
         "parent": "work-main",
         "after": "side-git"
+      },
+      {
+        "name": "tools-open: option",
+        "op": "option",
+        "key": "tools_open",
+        "value": {
+          "kind": "choice",
+          "label": "Tools open in",
+          "description": "Where the toolbar's Jira, GitHub and Git open: the side panel, the same in every space and tab, or a pane in the current tab.",
+          "default": "panel",
+          "choices": [
+            {
+              "value": "panel",
+              "label": "Side panel"
+            },
+            {
+              "value": "pane",
+              "label": "Pane in the tab"
+            }
+          ]
+        }
       }
     ]
   }

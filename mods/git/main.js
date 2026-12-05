@@ -827,7 +827,7 @@ export default class Git extends View {
     const height = (this.size.height || 600) / zoom;
     const lowerPx = Math.max(LEAST, Math.min(height - HEAD_PX - LEAST, height * this.split));
     return v_flex().id("git-root").relative().size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
-      .bg(props()?.pane ? t.background : t.chrome).when(!props()?.pane, (el) => el.border_l(1).border_color(t.border))
+      .bg(t.chrome).when(!props()?.pane, (el) => el.border_l(1).border_color(t.border))
       .on_size_change((size, cx) => { this.size = size; this.paneSize(size, cx); cx.notify(); })
       .on_window_mouse_move((e, cx) => {
         if (!this.drag) return;
