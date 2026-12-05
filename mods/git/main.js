@@ -158,7 +158,7 @@ export default class Git extends View {
       const roots = [...new Set([fix(shared("github.root") || "~/.dev"), ...["Repos", "repos", "src", "code", "dev", "Projects", "projects"].map((d) => `${h}/${d}`),
         ...spaces().filter((s) => !s.machine).map((s) => s.folder).filter((f) => f && f !== h)])];
       const list = (p) => fs.readdir(p, { withFileTypes: true }).then((es) => es.map((e) => ({ name: e.name, dir: e.isDirectory() }))).catch(() => []);
-      const found = await clones(roots, list);
+      const found = await clones(roots, list, 2, 600, (p) => (fs.realpath ? fs.realpath(p) : Promise.resolve(/^\/Users\/|\\/.test(h) ? p.toLowerCase() : p)));
       this.clonesAt = await locate(found, (p) => exec("git", ["-C", p, "remote", "get-url", "origin"]).then((r) => (r.code === 0 ? r.stdout : "")));
       cx.notify();
     });
@@ -193,10 +193,12 @@ export default class Git extends View {
         continue;
       }
       // One row per clone: the same repo can be checked out in several folders.
-      paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home(), "~"),
+      paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home().replace(/\\/g, "/"), "~"),
         this.repoPick?.name === name && this.repoPick?.path === path, false, (cx) => this.choose({ name, path }, cx))));
     }
+    // The open menu covers the panel: its list scrolls, the graph or refs behind it don't.
     return div().id("git-menu-wrap").absolute().top(0).left(0).right(0).bottom(0)
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .child(div().id("git-menu-dismiss").absolute().top(0).left(0).right(0).bottom(0).on_click((_e, cx) => { this.menu = false; cx.notify(); }))
       .child(v_flex().id("git-menu").absolute().top(80).left(10).right(10).max_h(340).p(6).gap(6).rounded(8)
         .bg(t.raised).border_1().border_color(t.border).overflow_hidden()
