@@ -3,6 +3,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys, prsForKey, prColor, openUrl, shown, loadAgentNames, agentName, liveAgents } from "./github.js";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
+import { statusGroups, boardColumns, transitionTo } from "./board.js";
 import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window } from "herdr";
 
@@ -57,16 +58,6 @@ function typeIcon(type) {
     : type?.subtask || n.includes("sub") ? "subtask" : n.includes("bug") ? "bug" : n.includes("story") ? "story"
     : n.includes("epic") ? "epic" : n.includes("task") ? "task" : "other";
   return `mods/work/icons/${k}.svg`;
-}
-
-// Column order: To Do, In Progress, Blocked, In Review, Ready for QA, then Done.
-// Statuses not in this list slot in next to their nearest neighbour.
-const ORDER = ["to do", "selected for development", "in progress", "blocked", "needs more information", "in review", "review",
-  "ready for qa", "qa", "deferred", "backlog", "done"];
-function rank(g) {
-  const i = ORDER.indexOf(g.name.toLowerCase());
-  if (i >= 0) return i;
-  return g.cat === "new" ? 0.5 : g.cat === "indeterminate" ? 8.5 : g.cat === "done" ? 20 : 10;
 }
 
 const initials = n => (n || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
@@ -174,6 +165,8 @@ export default class Jira extends View {
       if (!checking()) this.loadDetail(cx);
       return;
     }
+    // A tab opened with "Open as tab" (props {board: true}): the Jira board at full width, no toolbar strip.
+    this.boardTab = !!p?.board;
     this.view = tabOrder("jira.tabs.order", JIRA_VIEWS)[0]; this.issues = []; this.error = null; this.loading = false; this.query = "";
     this.input = InputState.new({ placeholder: "ABC-123, text, or JQL…" });
     this.filterName = InputState.new({ placeholder: "Name (optional)" });
@@ -570,7 +563,7 @@ export default class Jira extends View {
       .child(h_flex().flex_1().min_h(0).items_stretch().child(main).child(side));
   }
 
-  collapsed() { return (this.size?.width ?? 999) < 90; }
+  collapsed() { return !this.boardTab && (this.size?.width ?? 999) < 90; }
 
   toggle() {
     if (this.collapsed()) {
@@ -793,8 +786,9 @@ export default class Jira extends View {
         .children(chosen.slice(0, 4).map(g => div().w(7).h(7).flex_none().rounded(4).bg(this.statusColor(g.cat, g.name))))
         .child(div().flex_1().truncate().child(summary))
         .child(div().text_size(10).text_color(t.dim).child(this.menu ? "▴" : "▾")))
-      .child(this.groupButton());
-    if (this.gmenu) return v_flex().child(bar).child(this.groupMenu());
+      .when(!this.board(), el => el.child(this.groupButton()))
+      .when(!this.boardTab, el => el.child(this.layoutSwitch()));
+    if (this.gmenu && !this.board()) return v_flex().child(bar).child(this.groupMenu());
     if (!this.menu) return bar;
     const item = g => {
       const sel = on.has(g.name);
@@ -822,15 +816,7 @@ export default class Jira extends View {
   once(name, make) { const m = (this.memo ||= {}); return name in m ? m[name] : (m[name] = make()); }
 
   groups() { return this.once("groups", () => this.statusGroups()); }
-  statusGroups() {
-    const by = new Map();
-    for (const i of this.issues) {
-      const s = i.fields?.status, name = s?.name || "Unknown";
-      if (!by.has(name)) by.set(name, { name, mode: "status", cat: s?.statusCategory?.key, items: [] });
-      by.get(name).items.push(i);
-    }
-    return [...by.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-  }
+  statusGroups() { return statusGroups(this.issues); }
 
   // The list's grouping: status (the default), assignee or epic, remembered in "jira.groupBy".
   groupBy() { return this.once("groupBy", () => { try { return localStorage.getItem("jira.groupBy") || "status"; } catch { return "status"; } }); }
@@ -907,6 +893,98 @@ export default class Jira extends View {
       .when(!shut, el => el.child(v_flex().pt(4).gap(2).children(g.items.map(i => this.row(i)))));
   }
 
+  // ---- the board: one column per status, cards dragged between columns run the Jira transition ----
+  // List or Board, remembered in "jira.layout"; a tab opened as a board is always a board.
+  board() { return this.boardTab || this.once("layout", () => { try { return localStorage.getItem("jira.layout") === "board"; } catch { return false; } }); }
+  setBoard(on, cx) { try { localStorage.setItem("jira.layout", on ? "board" : "list"); } catch {} this.memo = {}; this.gmenu = false; cx.notify(); }
+
+  layoutSwitch() {
+    const t = theme(), on = this.board();
+    const seg = (id, label, active, pick) => div().id(id).px(8).h_full().flex().items_center().text_size(11.5)
+      .text_color(active ? t.foreground : t.muted).when(active, el => el.bg(t.selected))
+      .hover(s => s.bg(t.hover)).on_click((_e, cx) => pick(cx)).child(label);
+    return h_flex().flex_none().h(26).rounded(6).border(1).border_color(t.border).overflow_hidden()
+      .child(seg("lay-list", "List", !on, cx => this.setBoard(false, cx)))
+      .child(div().w(1).h_full().bg(t.border))
+      .child(seg("lay-board", "Board", on, cx => this.setBoard(true, cx)));
+  }
+
+  openBoardTab() {
+    if (checking()) return;
+    run("tab.new", { name: "Jira board", mod: "work", props: { board: true } });
+  }
+
+  card(i, col) {
+    const t = theme(), f = i.fields || {}, d = this.cardDrag, moving = this.moving?.[i.key];
+    const dragged = d?.key === i.key && d.over !== d.from;
+    return v_flex().id(`c-${i.key}`).p(8).gap(5).rounded(6).border(1).border_color(dragged ? t.accent : t.border).bg(t.surface)
+      .when(dragged || !!moving, el => el.opacity(0.5)).hover(s => s.bg(t.hover))
+      .on_mouse_down("left", (_e, cx) => { if (!moving) { this.cardDrag = { key: i.key, from: col.name, over: col.name, fresh: true }; cx.notify(); } })
+      .on_click(() => this.showDetail(i.key))
+      .child(h_flex().gap(6).items_center().text_size(11)
+        .child(image(typeIcon(f.issuetype)).w(14).h(14).flex_none())
+        .child(div().text_color(t.accent).font_semibold().child(i.key))
+        .child(div().flex_1())
+        .when(!!moving, el => el.child(div().text_size(10.5).text_color(t.dim).child(`→ ${moving}…`)))
+        .when(!!f.priority?.name && !moving, el => el.child(prioPill(f.priority.name))))
+      .child(div().text_size(12).line_height(1.35).text_color(t.foreground).child(f.summary || ""))
+      .child(h_flex().gap(6).items_center()
+        .child(avatar(f.assignee?.displayName, 18))
+        .child(div().flex_1().min_w(0).text_size(10.5).text_color(t.muted).truncate().child(f.assignee?.displayName || "Unassigned"))
+        .when(!!sprintOf(f), el => el.child(sprintChip(sprintOf(f), t))));
+  }
+
+  column(col) {
+    const t = theme(), d = this.cardDrag, target = !!d && d.over === col.name && d.from !== col.name;
+    return v_flex().id(`col-${col.name}`).w(260).flex_none().h_full().rounded(8).border(1)
+      .border_color(target ? t.accent : t.border).bg(target ? t.selected : t.background)
+      .on_hover((on, cx) => { const d = this.cardDrag; if (on && d && d.over !== col.name) { d.over = col.name; cx.notify(); } })
+      .on_mouse_up("left", (_e, cx) => {
+        const d = this.cardDrag; this.cardDrag = null;
+        if (d && d.from !== col.name) this.moveCard(d.key, d.from, col.name, cx); else cx.notify();
+      })
+      .child(h_flex().px(10).h(34).flex_none().gap(7).items_center().border_b(1).border_color(t.border)
+        .child(div().w(8).h(8).rounded(4).bg(this.statusColor(col.cat, col.name)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().child(col.name.toUpperCase()))
+        .child(div().px(7).rounded(8).bg(t.raised).text_size(10.5).font_semibold().text_color(t.muted).child(String(col.items.length))))
+      .child(v_flex().id(`cards-${col.name}`).flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(6)
+        .children(col.items.map(i => this.card(i, col))));
+  }
+
+  // A card dropped on another column: the transition into that status, as the issue dialog's status menu runs it.
+  // Without one the card stays put and the board says why. A write that times out is never retried (see twg.js).
+  moveCard(key, from, to, cx) {
+    this.boardError = null; (this.moving ||= {})[key] = to; cx.notify();
+    cx.spawn(async cx => {
+      try {
+        let trs;
+        try { trs = await timed(cx, jiraTransitions(key)); } catch (e) { this.boardError = `${key}: ${why(e)}`; return; }
+        const tr = transitionTo(trs, to);
+        if (!tr) { this.boardError = `${key} can't move from ${from} to ${to}: its workflow has no transition there.`; return; }
+        try { await timed(cx, jiraTransition(key, tr.id), WRITE_WAIT); }
+        catch (e) { this.boardError = `${key}: ${whyWrite(e)}`; this.load(cx); return; }
+        const i = this.issues.find(x => x.key === key);
+        if (i?.fields) i.fields.status = { ...(i.fields.status || {}), name: tr.to?.name || to, statusCategory: tr.to?.statusCategory || i.fields.status?.statusCategory };
+        this.load(cx);
+      } finally {
+        delete this.moving[key]; cx.notify();
+      }
+    });
+  }
+
+  boardBody() {
+    const t = theme();
+    return v_flex().size_full()
+      .when(!!this.boardError, el => el.child(h_flex().mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6)
+        .bg("#F871681f").border(1).border_color("#F8716866")
+        .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.boardError))
+        .child(div().id("b-err-x").w(20).h(20).flex().items_center().justify_center().rounded(10).text_size(11).text_color(t.dim)
+          .hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.boardError = null; cx.notify(); }).child("✕"))))
+      .child(div().id("board").flex_1().min_h(0).overflow_x_scrollbar()
+        .child(h_flex().h_full().px(10).pb(10).gap(8).items_stretch()
+          .children(boardColumns(this.issues, this.picked()).map(c => this.column(c)))));
+  }
+
   body() {
     const t = theme();
     // Same pattern as the GitHub tab with gh: the panel uses your own twg login and never stores one.
@@ -936,11 +1014,14 @@ export default class Jira extends View {
     if (this.ghSettingsMode) return this.renderGhSettings();
     const t = theme();
     return h_flex().id("root").size_full().bg(t.chrome).text_color(t.foreground)
-      .on_mouse_up("left", (_e, cx) => { if (this.tabDrag) { this.tabDrag = null; cx.notify(); } })
+      // A press that didn't start on a card ends any drag left over (one released outside the window never saw its
+      // mouse-up). A card's own press reaches this handler right after the card's, still marked fresh.
+      .on_mouse_down("left", (_e, cx) => { const d = this.cardDrag; if (d?.fresh) d.fresh = false; else if (d) { this.cardDrag = null; cx.notify(); } })
+      .on_mouse_up("left", (_e, cx) => { if (this.tabDrag || this.cardDrag) { this.tabDrag = null; this.cardDrag = null; cx.notify(); } })
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .when(!this.collapsed() && (enabled("jira") || enabled("github")), el => el.child(
-        (this.tool === "github" && enabled("github")) || !enabled("jira") ? this.renderGithub() : this.jiraPanel()))
-      .child(this.toolbar());
+        !this.boardTab && ((this.tool === "github" && enabled("github")) || !enabled("jira")) ? this.renderGithub() : this.jiraPanel()))
+      .when(!this.boardTab, el => el.child(this.toolbar()));
   }
 
   jiraPanel() {
@@ -955,6 +1036,7 @@ export default class Jira extends View {
           (name, cx) => { this.view = name; this.load(cx); }))
         .child(div().flex_1())
         .child(div().text_size(10.5).text_color(this.warn && !this.loading ? t.blocked : t.dim).child(this.loading ? "…" : this.warn ? `! ${at}` : at))
+        .when(this.board() && !this.boardTab, el => el.child(this.icon("open-tab", "⤢", () => this.openBoardTab(), { size: 15 })))
         .child(this.icon("refresh", "↻", cx => this.load(cx), { size: 17 })))
       .child(h_flex().px(10).py(6).child(
         h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
@@ -973,7 +1055,9 @@ export default class Jira extends View {
           .child(svg("mods/work/icons/filter.svg").w(13).h(13).text_color((shared("jira.filters") || []).some(f => f.jql === this.query) ? t.accent : t.muted))))
       .when(!!this.fmenu, el => el.child(this.filterMenu()))
       .when(!this.error && this.issues.length > 0, el => el.child(this.pills(this.groups())))
-      .child(div().flex_1().id("list").overflow_y_scrollbar().child(this.body()));
+      .child(this.board() && !this.error && this.issues.length
+        ? div().flex_1().min_h(0).child(this.boardBody())
+        : div().flex_1().id("list").overflow_y_scrollbar().child(this.body()));
   }
 }
 
