@@ -55,11 +55,11 @@ const whyWrite = e => { const m = String(e?.message || e); return m === TIMEOUT 
 
 // A node of the shown layout by id (layout() is the tree as written, with saved clicks).
 // The layout's "Tools open in" option (Settings › Look): "panel" (default) shows each tool in the side panel, the
-// same in every space and tab; "pane" opens it as a pane in the current tab, split off to the right of its last
+// same in every space and tab; "pane" opens it as a pane in the current tab ("pane_follow": one that follows you to the tab you switch to), split off to the right of its last
 // terminal. A pane is that tab's own: it moves, zooms and closes like any pane.
-export const toolPanes = () => { try { return layoutOptions()?.tools_open === "pane"; } catch { return false; } };
-// "Tool panes follow you" (off by default): the tool panes open in the tab you switch to and close where you were.
-const toolsFollow = () => { try { return toolPanes() && layoutOptions()?.tools_follow === true; } catch { return false; } };
+export const toolPanes = () => { try { return ["pane", "pane_follow"].includes(layoutOptions()?.tools_open); } catch { return false; } };
+// "Pane that follows you": the tool panes open in the tab you switch to and close where you were.
+const toolsFollow = () => { try { return layoutOptions()?.tools_open === "pane_follow"; } catch { return false; } };
 const PANE_NAMES = { jira: "Jira", github: "GitHub" };
 // The tool's pane in the shown tab: git's by its mod, Jira's and GitHub's (both the work mod) by the name given them.
 function toolPane(tool) {

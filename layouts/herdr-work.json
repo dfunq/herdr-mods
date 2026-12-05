@@ -52,7 +52,7 @@
     "tools_open": {
       "kind": "choice",
       "label": "Tools open in",
-      "description": "Where the toolbar's Jira, GitHub and Git open: the side panel, the same in every space and tab, or a pane in the current tab.",
+      "description": "Where the toolbar's Jira, GitHub and Git open: the side panel, the same in every space and tab; a pane in the current tab; or a pane that follows you, closing where you were and opening in the tab, space or agent you switch to.",
       "default": "panel",
       "choices": [
         {
@@ -62,14 +62,12 @@
         {
           "value": "pane",
           "label": "Pane in the tab"
+        },
+        {
+          "value": "pane_follow",
+          "label": "Pane that follows you"
         }
       ]
-    },
-    "tools_follow": {
-      "kind": "switch",
-      "label": "Tool panes follow you",
-      "description": "With tools in a pane: when you switch to another tab, space or agent, the tool panes open there and close where you were.",
-      "default": false
     }
   },
   "type": "row",
