@@ -20,7 +20,7 @@
 
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, layout, checking, window as app, shared, home } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, layout, checking, window as app, shared, setShared, home } from "herdr";
 import * as fs from "fs/promises";
 import { clones, locate, matches } from "./repos.js";
 import * as P from "./parse.js";
@@ -293,6 +293,9 @@ export default class Git extends View {
     if (this.at?.key !== key) return;
     if (st.code !== 0) throw new Error(st.stderr.trim() || "git status failed");
     this.status = P.parseStatus(st.stdout);
+    // The work panel's toolbar shows this as the Git button's count.
+    const n = new Set([...this.status.staged, ...this.status.unstaged].map((f) => f.path)).size;
+    if (shared("git.changes") !== n) setShared("git.changes", n);
     this.remoteNames = remotes.stdout.split("\n").map((l) => l.trim()).filter(Boolean);
     this.refs = P.parseRefs(refs.stdout, this.remoteNames);
     this.stashes = P.parseStashes(stash.stdout);
