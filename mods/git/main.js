@@ -193,7 +193,7 @@ export default class Git extends View {
         continue;
       }
       // One row per clone: the same repo can be checked out in several folders.
-      paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home(), "~"),
+      paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home().replace(/\\/g, "/"), "~"),
         this.repoPick?.name === name && this.repoPick?.path === path, false, (cx) => this.choose({ name, path }, cx))));
     }
     // The open menu covers the panel: its list scrolls, the graph or refs behind it don't.

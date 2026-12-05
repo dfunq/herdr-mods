@@ -16,15 +16,17 @@ export async function clones(roots, list, depth = 2, cap = 600, real = async (p)
   const found = [], seen = new Set();
   const walk = async (path, left) => {
     if (found.length >= cap) return;
-    const key = await real(path).catch(() => path);
-    if (seen.has(key)) return;
-    seen.add(key);
+    // Windows paths compare with either slash and in any case.
+    const key = String(await real(path).catch(() => path)).replace(/\\/g, "/");
+    const win = /^[a-z]:\//i.test(key) || key.startsWith("//");
+    if (seen.has(win ? key.toLowerCase() : key)) return;
+    seen.add(win ? key.toLowerCase() : key);
     const entries = await list(path);
     if (entries.some((e) => e.name === ".git" && e.dir)) { found.push(path); return; }
     if (left <= 0) return;
     for (const e of entries) if (e.dir && !e.name.startsWith(".") && e.name !== "node_modules") await walk(`${path}/${e.name}`, left - 1);
   };
-  for (const root of roots) if (root) await walk(root.replace(/[\\/]+$/, ""), depth);
+  for (const root of roots) if (root) await walk(String(root).replace(/\\/g, "/").replace(/\/+$/, ""), depth);
   return found;
 }
 

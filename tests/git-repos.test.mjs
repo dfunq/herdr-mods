@@ -61,3 +61,9 @@ test("clones lists a folder reached two ways once", async () => {
   const found = await clones(["/h/Repos", "/h/repos", "/h/Repos/a"], async (p) => tree[p] ?? [], 2, 600, real);
   assert.deepEqual(found, ["/h/Repos/a"]);
 });
+
+test("clones lists a Windows folder once whatever its slashes and case", async () => {
+  const tree = { "C:/Users/x/Repos": [{ name: "a", dir: true }], "C:/Users/x/Repos/a": [{ name: ".git", dir: true }] };
+  const found = await clones(["C:\\Users\\x\\Repos", "C:/Users/x/repos", "c:\\Users\\x\\Repos\\a"], async (p) => tree[p] ?? tree[Object.keys(tree).find((k) => k.toLowerCase() === p.toLowerCase())] ?? []);
+  assert.deepEqual(found, ["C:/Users/x/Repos/a"]);
+});
