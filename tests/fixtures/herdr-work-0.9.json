@@ -1,0 +1,315 @@
+{
+  "id": "root",
+  "cloned_from": {
+    "name": "main",
+    "version": "0.1.16"
+  },
+  "options": {
+    "system_monitor": {
+      "kind": "switch",
+      "label": "System Monitor and Usage",
+      "description": "CPU, memory and GPU use, or the Claude account's usage, in the sidebar.",
+      "default": true,
+      "set": {
+        "off": {
+          "sysmon": {
+            "hidden": true
+          },
+          "sysmon-top": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "system_monitor_position": {
+      "kind": "choice",
+      "label": "System Monitor and Usage position",
+      "description": "Pin it above the spaces or at the bottom of the sidebar.",
+      "default": "bottom",
+      "choices": [
+        {
+          "value": "top",
+          "label": "Top"
+        },
+        {
+          "value": "bottom",
+          "label": "Bottom"
+        }
+      ],
+      "set": {
+        "top": {
+          "sysmon": {
+            "hidden": true
+          }
+        },
+        "bottom": {
+          "sysmon-top": {
+            "hidden": true
+          }
+        }
+      }
+    }
+  },
+  "type": "row",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "children": [
+        {
+          "id": "brand",
+          "type": "block",
+          "content": {
+            "mod": "workspace-chrome"
+          },
+          "size": {
+            "px": 46
+          },
+          "window_drag": true
+        },
+        {
+          "id": "sysmon-top",
+          "type": "block",
+          "content": {
+            "mod": "sysmon",
+            "props": {
+              "position": "top"
+            }
+          },
+          "size": {
+            "px": 90
+          }
+        },
+        {
+          "id": "sidebar-lists",
+          "type": "column",
+          "children": [
+            {
+              "id": "spaces",
+              "type": "block",
+              "content": {
+                "mod": "peerlink-spaces"
+              },
+              "size": {
+                "weight": 1
+              },
+              "min": 90
+            },
+            {
+              "id": "agents",
+              "type": "block",
+              "content": {
+                "mod": "peerlink-agents"
+              },
+              "size": {
+                "weight": 1
+              },
+              "min": 90
+            }
+          ]
+        },
+        {
+          "id": "sysmon",
+          "type": "block",
+          "content": {
+            "mod": "sysmon"
+          },
+          "size": {
+            "px": 90
+          }
+        },
+        {
+          "id": "sidebar-footer",
+          "type": "block",
+          "content": {
+            "mod": "workspace-chrome",
+            "props": {
+              "footer": true
+            }
+          },
+          "size": {
+            "px": 69
+          }
+        }
+      ],
+      "size": {
+        "px": 268
+      },
+      "min": 44,
+      "max": 480,
+      "background": "chrome",
+      "resizable": false
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "children": [
+        {
+          "id": "header",
+          "type": "row",
+          "size": {
+            "px": 42
+          },
+          "window_drag": true,
+          "resizable": false,
+          "children": [
+            {
+              "id": "tabs",
+              "type": "block",
+              "content": {
+                "mod": "tabs"
+              }
+            },
+            {
+              "id": "view-switch",
+              "type": "block",
+              "content": {
+                "mod": "view-switch"
+              },
+              "size": {
+                "px": 180
+              }
+            }
+          ]
+        },
+        {
+          "id": "work-body",
+          "type": "row",
+          "children": [
+            {
+              "id": "view",
+              "type": "stack",
+              "active": "main",
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "header": {
+                        "content": {
+                          "mod": "pane"
+                        },
+                        "reveal": "always",
+                        "height": 30,
+                        "position": "top"
+                      },
+                      "background": "background",
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "accent"
+                      },
+                      "radius": 10,
+                      "gap": 8,
+                      "lone": true
+                    }
+                  }
+                },
+                {
+                  "id": "board",
+                  "type": "block",
+                  "content": {
+                    "mod": "work",
+                    "props": {
+                      "board": true
+                    }
+                  },
+                  "background": "background",
+                  "radius": 10,
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "panel",
+              "type": "column",
+              "children": [
+                {
+                  "id": "panel-body",
+                  "type": "stack",
+                  "children": [
+                    {
+                      "id": "files",
+                      "type": "block",
+                      "content": {
+                        "mod": "files"
+                      }
+                    }
+                  ],
+                  "active": "files"
+                }
+              ],
+              "size": {
+                "px": 368
+              },
+              "min": 280,
+              "max": 900,
+              "hidden": true
+            }
+          ],
+          "padding": 8,
+          "gap": 8
+        },
+        {
+          "id": "status",
+          "type": "block",
+          "content": {
+            "mod": "workspace-status"
+          },
+          "size": {
+            "px": 28
+          }
+        }
+      ],
+      "resizable": false
+    },
+    {
+      "id": "side-git",
+      "type": "block",
+      "content": {
+        "mod": "git"
+      },
+      "size": {
+        "px": 440
+      },
+      "min": 300,
+      "max": 900,
+      "hidden": true
+    },
+    {
+      "id": "work-panel",
+      "type": "block",
+      "content": {
+        "mod": "work"
+      },
+      "size": {
+        "px": 48
+      },
+      "min": 48,
+      "max": 900,
+      "background": "chrome"
+    }
+  ],
+  "background": "canvas",
+  "terminal_padding": [
+    14,
+    12
+  ],
+  "divider": {
+    "width": 1,
+    "color": "border"
+  },
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ]
+}

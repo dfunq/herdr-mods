@@ -1,5 +1,5 @@
 {
-  "about": "Upgrades for layouts you already have. Install herdr mods applies each step once per machine, after a backup. Steps are data: insert (a block under parent, before or after a sibling, only if no block has its id), remove (a block by id), option (a layout option, only if missing). See README, Upgrading layouts.",
+  "about": "Upgrades for layouts you already have. Install herdr mods applies each step once per machine, after a backup. Steps are data: insert (a block under parent, before or after a sibling, only if no block has its id), remove (a block by id), move (a block by id into another parent, only if it is still in `from`), option (a layout option, only if missing). See README, Upgrading layouts.",
   "layouts": {
     "herdr-work.json": [
       {
@@ -98,6 +98,69 @@
           "min": 300,
           "max": 900,
           "hidden": true
+        }
+      },
+      {
+        "name": "right-bar-below-header: row",
+        "op": "insert",
+        "parent": "work",
+        "after": "header",
+        "block": {
+          "id": "work-main",
+          "type": "row",
+          "children": [],
+          "divider": {
+            "width": 1,
+            "color": "border"
+          }
+        }
+      },
+      {
+        "name": "right-bar-below-header: work-body",
+        "op": "move",
+        "id": "work-body",
+        "from": "work",
+        "parent": "work-main"
+      },
+      {
+        "name": "right-bar-below-header: side-git",
+        "op": "move",
+        "id": "side-git",
+        "from": "root",
+        "parent": "work-main",
+        "after": "work-body"
+      },
+      {
+        "name": "right-bar-below-header: work-panel",
+        "op": "move",
+        "id": "work-panel",
+        "from": "root",
+        "parent": "work-main",
+        "after": "side-git"
+      },
+      {
+        "name": "tools-open: option",
+        "op": "option",
+        "key": "tools_open",
+        "value": {
+          "kind": "choice",
+          "label": "Tools open in",
+          "description": "Where the toolbar's Jira, GitHub and Git open: the side panel, the same in every space and tab; a pane in the current tab; or a pane that follows you, closing where you were and opening in the tab, space or agent you switch to.",
+          "default": "panel",
+          "choices": [
+            {
+              "value": "panel",
+              "label": "Side panel"
+            },
+            {
+              "value": "pane",
+              "label": "Pane in the tab"
+            },
+            {
+              "value": "pane_follow",
+              "label": "Pane that follows you"
+            }
+          ]
         }
       }
     ]
