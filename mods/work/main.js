@@ -951,9 +951,9 @@ export default class Jira extends View {
         .when(!!sprintOf(f), el => el.child(sprintChip(sprintOf(f), t))));
   }
 
-  column(col) {
+  column(col, colW = 260) {
     const t = theme(), d = this.cardDrag, target = !!d && d.over === col.name && d.from !== col.name;
-    return v_flex().id(`col-${col.name}`).w(260).flex_none().h_full().rounded(8).border(1)
+    return v_flex().id(`col-${col.name}`).w(colW).flex_none().h_full().rounded(8).border(1)
       .border_color(target ? t.accent : t.border).bg(target ? t.selected : t.background)
       .on_hover((on, cx) => { const d = this.cardDrag; if (on && d && d.over !== col.name) { d.over = col.name; cx.notify(); } })
       .on_mouse_up("left", (_e, cx) => {
@@ -991,6 +991,9 @@ export default class Jira extends View {
 
   boardBody() {
     const t = theme();
+    // The columns share the board's width (padding 10 a side, gaps of 8), never narrower than 220: past that it scrolls.
+    const cols = boardColumns(this.issues, this.picked()), n = Math.max(1, cols.length);
+    const colW = Math.max(220, Math.floor(((this.size?.width ?? 1100) - 20 - 8 * (n - 1)) / n));
     return v_flex().size_full()
       .when(!!this.boardError, el => el.child(h_flex().mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6)
         .bg("#F871681f").border(1).border_color("#F8716866")
@@ -999,7 +1002,7 @@ export default class Jira extends View {
           .hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.boardError = null; cx.notify(); }).child("✕"))))
       .child(div().id("board").flex_1().min_h(0).overflow_x_scrollbar()
         .child(h_flex().h_full().px(10).pb(10).gap(8).items_stretch()
-          .children(boardColumns(this.issues, this.picked()).map(c => this.column(c)))));
+          .children(cols.map(c => this.column(c, colW)))));
   }
 
   body() {
