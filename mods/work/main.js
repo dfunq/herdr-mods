@@ -1204,8 +1204,18 @@ export default class Jira extends View {
       .child(this.board() && !this.error && this.issues.length
         ? div().flex_1().min_h(0).child(this.boardBody())
         : div().flex_1().id("list").overflow_y_scrollbar().child(this.body()))
-      .when(!!leftMenu, el => el.child(div().absolute().top(top).left(0).when(leftW != null, d => d.w(leftW)).when(leftW == null, d => d.right(0)).child(leftMenu)))
-      .when(!!parts?.menu, el => el.child(div().absolute().top(wide ? top : top + 32).when(wide, d => d.right(0)).when(!wide, d => d.left(0).right(0)).child(parts.menu)));
+      // A click anywhere outside an open menu closes it (and goes no further); a click inside one stays in it.
+      .when(!!leftMenu || !!parts?.menu, el => el.child(div().id("menu-dismiss").absolute().top(0).left(0).right(0).bottom(0)
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.closeMenus(cx); })))
+      .when(!!leftMenu, el => el.child(div().id("menu-left").absolute().top(top).left(0).when(leftW != null, d => d.w(leftW)).when(leftW == null, d => d.right(0))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(leftMenu)))
+      .when(!!parts?.menu, el => el.child(div().id("menu-right").absolute().top(wide ? top : top + 32).when(wide, d => d.right(0)).when(!wide, d => d.left(0).right(0))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(parts.menu)));
+  }
+
+  closeMenus(cx) {
+    this.menu = false; this.gmenu = false; this.omenu = false; this.cheat = false; this.fmenu = false; this.sugg = null;
+    cx.notify();
   }
 }
 
