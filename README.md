@@ -107,17 +107,25 @@ PY
 With the switch in the layout, the side panel's ⤢ button shows the board there instead of opening a tab. A board tab opened before stays until you close it. The board polls Jira only while it is the one shown.
 
 ## Upgrading to 0.8.1: System Monitor and Usage, top or bottom
-0.8.1 renames the sidebar monitor's switch to **System Monitor and Usage** and adds a **Top | Bottom** position (Top pins it above the spaces), both in Settings › Look. An existing `herdr-work` layout needs the second slot and the new options. Back it up, then from a checkout:
+0.8.1 renames the sidebar monitor's switch to **System Monitor and Usage** and adds a **Top | Bottom** position (Top pins it above the spaces), both in Settings › Look. An existing `herdr-work` layout needs the second slot and the new options. Install herdr mods adds them (see [Upgrading layouts](#upgrading-layouts)); with an older peerlink, back the layout up, then from a checkout:
 ```bash
 python3 layouts/add-sysmon-top.py ~/.config/herdr-app/layouts/herdr-work.json
 ```
 
 ## Upgrading to 0.9.0: the git panel
-0.9.0 adds the **git** mod. It opens from a **Git** button in the work panel's toolbar, beside Jira and GitHub, in its own `side-git` block left of the toolbar, and replaces the right panel's old Changes block. An existing `herdr-work` layout needs that block. Back it up, then from a checkout:
+0.9.0 adds the **git** mod. It opens from a **Git** button in the work panel's toolbar, beside Jira and GitHub, in its own `side-git` block left of the toolbar, and replaces the right panel's old Changes block. An existing `herdr-work` layout needs that block. Install herdr mods adds it (see [Upgrading layouts](#upgrading-layouts)); with an older peerlink, back the layout up, then from a checkout:
 ```bash
 python3 layouts/add-git-side.py ~/.config/herdr-app/layouts/herdr-work.json
 ```
 Turn the panel off under the work panel's Settings › Integrations.
+
+## Upgrading layouts
+A layout you have is yours: herdr-app saves your arrangement into it, so Install herdr mods never replaces it. Instead, `layouts/upgrades.json` lists named steps per layout, and peerlink's Install herdr mods applies each step you haven't had yet, after backing the layout up. Steps are data, never code:
+- `insert` adds a block under `parent`, `before` or `after` a sibling, only if no block with its id exists anywhere, so a block you moved stays where you put it.
+- `remove` drops a block by id.
+- `option` adds a layout option you don't have.
+
+Each step runs once per machine, so a block you remove after it was added stays removed. A step whose anchor block is gone is skipped with a note. Restart the herdr app to see the upgraded layout. A layout change that existing users need goes into `upgrades.json` as a new step, with the same block in the layout file; `node --test tests/` checks that they match.
 
 Logs are never committed (see `.gitignore`).
 
