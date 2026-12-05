@@ -4,8 +4,9 @@ import { View, div, image, svg } from "gpui-kit";
 import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys, prsForKey, prColor, openUrl, shown, loadAgentNames, agentName, liveAgents } from "./github.js";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
 import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./board.js";
+import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
 import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
-import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout } from "herdr";
+import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings } from "herdr";
 
 const STRIP = 48;
 const DIR = () => `${home()}/.herdr-jira`;
@@ -178,13 +179,22 @@ export default class Jira extends View {
     this.input = InputState.new({ placeholder: "ABC-123, text, or JQL…" });
     this.filterName = InputState.new({ placeholder: "Name (optional)" });
     this.filterName.on("submit", (_e, cx) => this.saveFilter(cx));
-    this.input.on("submit", (_e, cx) => { this.query = this.input.value().trim(); this.load(cx); });
+    this.input.on("submit", (_e, cx) => {
+      // Enter with the suggestions open takes the highlighted one; the key handler may have taken it already.
+      if (this.sugg?.items.length) { this.takeSuggestion(cx); return; }
+      if (Date.now() - (this.tookAt || 0) < 250) return;
+      this.sugg = null; this.query = this.input.value().trim(); this.load(cx);
+    });
     this.input.on("change", (_e, cx) => {
       const v = this.input.value().trim();
-      this.hasText = !!v;
+      this.hasText = !!v; this.jqlErr = null;
       if (!v && this.query) { this.query = ""; this.load(cx); }
+      this.suggest();
       cx.notify();
     });
+    this.input.on("focus", (_e, cx) => { this.suggest(); cx.notify(); });
+    // A click on a suggestion lands after the blur, so the list goes a moment later.
+    this.input.on("blur", (_e, cx) => cx.timer.after(200, cx => { this.sugg = null; cx.notify(); }));
     try { this.tool = localStorage.getItem("jira.tool") || "jira"; } catch { this.tool = "jira"; }
     this.ghInit(cx);
     if (checking()) return;
@@ -231,14 +241,18 @@ export default class Jira extends View {
         } catch (e) {
           if (stale()) return;
           const m = String(e?.message || e);
-          if (m === NO_TWG || m === NO_LOGIN) clear(m); else fail(why(e));
+          if (m === NO_TWG || m === NO_LOGIN) clear(m);
+          else if (query && isJqlError(m)) { clear(null); this.jqlErr = jqlError(m); }
+          else fail(why(e));
           return;
         }
         if (stale()) return;
         this.site = siteOf(found[0]) || this.site;
         const max = jiraMax();
         this.issues = found.slice(0, max).sort(byPriority); this.more = more; this.shownJql = jql;
-        this.error = null; this.warn = null; this.at = new Date();
+        this.error = null; this.warn = null; this.jqlErr = null; this.at = new Date();
+        // Values for the JQL suggestions: the issues seen lately, kept through an empty or failed search.
+        if (found.length) this.seen = [...found, ...(this.seen || [])].slice(0, 500);
       } catch (e) {
         if (!stale()) fail(String(e?.message || e));
       } finally {
@@ -745,6 +759,69 @@ export default class Jira extends View {
     cx.notify();
   }
 
+  // JQL suggestions under the search box (see jql.js), from the fields Jira has and the values loaded here.
+  suggest() {
+    const text = this.input.value(), at = this.input.selected_range()?.end ?? text.length;
+    const s = suggest(text, at, contextFrom(this.seen || this.issues, linkCfg().keys));
+    const same = this.sugg && this.sugg.from === s.from && this.sugg.items.length === s.items.length;
+    this.sugg = s.items.length ? s : null;
+    if (!same) this.suggAt = 0;
+    if (this.sugg) this.suggAt = Math.min(this.suggAt, s.items.length - 1);
+  }
+  takeSuggestion(cx, index = this.suggAt) {
+    const s = this.sugg, item = s?.items[index];
+    if (!item) return;
+    const r = acceptSuggestion(this.input.value(), s, item);
+    this.tookAt = Date.now();
+    this.input.set_value(r.text);
+    this.input.set_selected_range({ start: r.cursor, end: r.cursor });
+    this.hasText = true; this.suggAt = 0; this.suggest(); cx.notify();
+  }
+  // Arrows move, Tab or Enter take, Esc closes. Keys the list doesn't use go on to the box.
+  searchKey(e, cx) {
+    const s = this.sugg, k = e.key;
+    if (!s?.items.length) {
+      if (k === "down" && this.input.value().trim()) { this.suggest(); cx.notify(); }
+      return;
+    }
+    if (k === "down") this.suggAt = (this.suggAt + 1) % s.items.length;
+    else if (k === "up") this.suggAt = (this.suggAt + s.items.length - 1) % s.items.length;
+    else if (k === "tab" || k === "enter") { if (Date.now() - (this.tookAt || 0) >= 250) this.takeSuggestion(cx); }
+    else if (k === "escape") this.sugg = null;
+    else return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+  suggestions() {
+    const t = theme(), s = this.sugg, n = s.items.length, show = 8;
+    const first = Math.max(0, Math.min(this.suggAt - show + 1, n - show));
+    const color = { field: t.foreground, op: t.accent, value: t.done, fn: t.working, keyword: t.accent };
+    const row = (item, i) => h_flex().id(`jq-${i}`).px(8).h(22).gap(8).items_center().rounded(4)
+      .when(i === this.suggAt, el => el.bg(t.selected))
+      .hover(st => st.bg(t.hover))
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.takeSuggestion(cx, i); this.input.focus(); })
+      .child(div().flex_none().font_family(settings().font_family).text_size(11.5).text_color(color[item.kind] || t.foreground).child(item.label))
+      .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(item.detail || ""));
+    return v_flex().mx(10).mb(6).p(3).rounded(6).border(1).border_color(t.border).bg(t.popover)
+      .children(s.items.slice(first, first + show).map((item, j) => row(item, first + j)))
+      .child(div().px(8).pt(2).text_size(10).text_color(t.dim).child(`${n > show ? `${this.suggAt + 1}/${n} · ` : ""}↑↓ move · Tab or Enter take · Esc close`));
+  }
+  // The "?" beside the search box: common queries, one click each.
+  cheats() {
+    const t = theme();
+    const row = (c, i) => v_flex().id(`jc-${i}`).px(8).py(4).gap(1).rounded(5).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        this.input.set_value(c.jql); this.hasText = true; this.query = c.jql; this.cheat = false; this.sugg = null; this.load(cx); cx.notify();
+      })
+      .child(div().text_size(12).child(c.label))
+      .child(div().text_size(10.5).font_family(settings().font_family).text_color(t.dim).truncate().child(c.jql));
+    return v_flex().mx(10).mb(8).p(4).rounded(8).border(1).border_color(t.border).bg(t.popover)
+      .child(div().px(8).pt(4).pb(4).text_size(10.5).font_semibold().text_color(t.dim).child("COMMON QUERIES"))
+      .children(cheatSheet().map(row))
+      .child(div().px(8).pt(6).pb(2).mt(4).border_t(1).border_color(t.border).text_size(10.5).text_color(t.dim)
+        .child("Type a field (status, assignee, sprint…) for suggestions. Text without JQL searches summaries and descriptions; a key opens that issue."));
+  }
+
   // Saved searches (shared "jira.filters": [{name, jql}]), from the funnel button beside the search box.
   saveFilter(cx) {
     const jql = this.input.value().trim();
@@ -1048,6 +1125,7 @@ export default class Jira extends View {
     if (this.error === NO_LOGIN) return hint("Sign in to twg", [
       "twg is installed but not signed in. Run this in a terminal and finish in the browser:"], "twg login");
     if (this.error) return div().p(12).text_size(12).text_color(t.blocked).child(this.error);
+    if (this.jqlErr) return div().p(12).text_size(12).text_color(t.dim).child("Jira couldn't run this query: see above.");
     if (!this.issues.length) return div().p(12).text_size(12).text_color(t.dim).child(this.loading ? "Loading…" : "No issues.");
     return v_flex().px(4).pb(8).children(this.grouped().map(g => this.group(g)));
   }
@@ -1085,7 +1163,7 @@ export default class Jira extends View {
         .child(div().text_size(10.5).text_color(this.warn && !this.loading ? t.blocked : t.dim).child(this.loading ? "…" : this.warn ? `! ${at}` : at))
         .when(this.board() && !this.boardTab, el => el.child(this.icon("open-tab", "⤢", () => this.openBoardTab(), { size: 15 })))
         .child(this.icon("refresh", "↻", cx => this.load(cx), { size: 17 })))
-      .child(h_flex().px(10).py(6).child(
+      .child(h_flex().px(10).py(6).on_key_down((e, cx) => this.searchKey(e, cx)).child(
         h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground))
           .when(!!this.hasText || !!this.query, el => el.child(div().id("q-clear").w(20).h(20).flex_none().flex().items_center().justify_center()
@@ -1098,8 +1176,18 @@ export default class Jira extends View {
             .child("✕"))))
         .child(div().id("q-filters").ml(6).w(28).h(28).flex_none().flex().items_center().justify_center().rounded(6).border(1)
           .border_color(this.fmenu ? t.accent : t.input).when(this.fmenu, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-          .on_click((_e, cx) => { this.fmenu = !this.fmenu; this.menu = false; cx.notify(); })
-          .child(svg("mods/work/icons/filter.svg").w(13).h(13).text_color((shared("jira.filters") || []).some(f => f.jql === this.query) ? t.accent : t.muted))))
+          .on_click((_e, cx) => { this.fmenu = !this.fmenu; this.menu = false; this.cheat = false; cx.notify(); })
+          .child(svg("mods/work/icons/filter.svg").w(13).h(13).text_color((shared("jira.filters") || []).some(f => f.jql === this.query) ? t.accent : t.muted)))
+        .child(div().id("q-cheat").ml(4).w(28).h(28).flex_none().flex().items_center().justify_center().rounded(6).border(1)
+          .border_color(this.cheat ? t.accent : t.input).when(!!this.cheat, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+          .text_size(13).font_semibold().text_color(this.cheat ? t.accent : t.muted)
+          .on_click((_e, cx) => { this.cheat = !this.cheat; this.fmenu = false; cx.notify(); })
+          .child("?")))
+      .when(!!this.jqlErr, el => el.child(h_flex().mx(10).mb(6).px(8).py(5).gap(6).rounded(6).border(1).border_color(t.blocked)
+        .child(div().flex_none().text_size(11).font_semibold().text_color(t.blocked).child("JQL"))
+        .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.foreground).child(this.jqlErr))))
+      .when(!!this.sugg?.items.length, el => el.child(this.suggestions()))
+      .when(!!this.cheat, el => el.child(this.cheats()))
       .when(!!this.fmenu, el => el.child(this.filterMenu()))
       .when(!this.error && this.issues.length > 0, el => el.child(this.pills(this.groups())))
       .child(this.board() && !this.error && this.issues.length
