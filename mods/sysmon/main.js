@@ -170,7 +170,7 @@ export default class SysMon extends View {
     const t = theme(), r = this.r;
     const root = v_flex().id("root").size_full().justify_end().px(16).gap(2).text_size(11).text_color(t.foreground);
     if (this.view === "claude")
-      return root.when(!!this.account, el => el.child(div().id("acct").text_size(10).text_color(t.dim).truncate().child(this.account)))
+      return root.when(!!this.account, el => el.child(div().id("acct").w_full().text_center().text_size(10).text_color("#F5B27A").truncate().child(this.account)))
         .child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week)).child(this.header());
     const pct = n => n == null ? "n/a" : `${Math.round(n)}%`;
     const mem = r.memTotal ? 100 * (r.memUsed ?? 0) / r.memTotal : null;
