@@ -3,7 +3,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys, prsForKey, prColor, openUrl, shown, loadAgentNames, agentName, liveAgents } from "./github.js";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
-import { statusGroups, boardColumns, transitionTo } from "./board.js";
+import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./board.js";
 import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout } from "herdr";
 
@@ -794,15 +794,17 @@ export default class Jira extends View {
         .text_color(none ? t.foreground : t.muted).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { try { localStorage.setItem("jira.statuses", "[]"); } catch {} this.menu = false; cx.notify(); })
         .child(`All · ${this.issues.length}${this.more ? "+" : ""}`))
-      .child(h_flex().id("f-menu").flex_1().min_w(0).px(10).h(26).gap(6).items_center().rounded(6).border(1).text_size(11.5)
+      .child(h_flex().id("f-menu").w(180).flex_none().min_w(0).px(10).h(26).gap(6).items_center().rounded(6).border(1).text_size(11.5)
         .border_color(this.menu || !none ? t.accent : t.border).when(!none, el => el.bg(t.selected))
         .text_color(none ? t.muted : t.foreground).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => { this.menu = !this.menu; this.gmenu = false; cx.notify(); })
+        .on_click((_e, cx) => { this.menu = !this.menu; this.gmenu = false; this.omenu = false; cx.notify(); })
         .children(chosen.slice(0, 4).map(g => div().w(7).h(7).flex_none().rounded(4).bg(this.statusColor(g.cat, g.name))))
         .child(div().flex_1().truncate().child(summary))
         .child(div().text_size(10).text_color(t.dim).child(this.menu ? "▴" : "▾")))
+      .child(this.orderButton())
       .when(!this.board(), el => el.child(this.groupButton()))
       .when(!this.boardTab, el => el.child(this.layoutSwitch()));
+    if (this.omenu) return v_flex().child(bar).child(this.orderMenu());
     if (this.gmenu && !this.board()) return v_flex().child(bar).child(this.groupMenu());
     if (!this.menu) return bar;
     const item = g => {
@@ -831,7 +833,33 @@ export default class Jira extends View {
   once(name, make) { const m = (this.memo ||= {}); return name in m ? m[name] : (m[name] = make()); }
 
   groups() { return this.once("groups", () => this.statusGroups()); }
-  statusGroups() { return statusGroups(this.issues); }
+  statusGroups() { return statusGroups(this.ordered()); }
+
+  // The issues in the quick order (remembered in "jira.order"), worked out once per render.
+  ordered() { return this.once("ordered", () => sortIssues(this.issues, this.orderBy())); }
+  orderBy() { return this.once("orderBy", () => { try { return localStorage.getItem("jira.order") || "jira"; } catch { return "jira"; } }); }
+  setOrder(o, cx) { try { localStorage.setItem("jira.order", o); } catch {} this.memo = {}; this.omenu = false; cx.notify(); }
+
+  orderButton() {
+    const t = theme(), o = this.orderBy(), on = o !== "jira";
+    return h_flex().id("o-menu").flex_none().px(10).h(26).gap(6).items_center().rounded(6).border(1).text_size(11.5)
+      .border_color(this.omenu || on ? t.accent : t.border).when(on, el => el.bg(t.selected))
+      .text_color(on ? t.foreground : t.muted).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => { this.omenu = !this.omenu; this.menu = false; this.gmenu = false; cx.notify(); })
+      .child(div().child(on ? `↓ ${ORDERS[o]}` : "Order"))
+      .child(div().text_size(10).text_color(t.dim).child(this.omenu ? "▴" : "▾"));
+  }
+
+  orderMenu() {
+    const t = theme(), o = this.orderBy();
+    return v_flex().mx(10).mb(8).p(4).w(220).rounded(8).border(1).border_color(t.border).bg(t.popover)
+      .child(div().px(8).pt(4).pb(4).text_size(10.5).font_semibold().text_color(t.dim).child("ORDER BY"))
+      .children(Object.entries(ORDERS).map(([k, label]) => h_flex().id(`ob-${k}`).px(8).py(5).gap(8).items_center().rounded(5)
+        .hover(s => s.bg(t.hover)).when(k === o, el => el.bg(t.selected))
+        .on_click((_e, cx) => this.setOrder(k, cx))
+        .child(div().w(14).text_size(11).text_color(t.accent).child(k === o ? "✓" : ""))
+        .child(div().flex_1().text_size(12).child(label))));
+  }
 
   // The list's grouping: status (the default), assignee or epic, remembered in "jira.groupBy".
   groupBy() { return this.once("groupBy", () => { try { return localStorage.getItem("jira.groupBy") || "status"; } catch { return "status"; } }); }
@@ -844,7 +872,7 @@ export default class Jira extends View {
     const keep = status.some(g => on.has(g.name)) ? i => on.has(i.fields?.status?.name || "Unknown") : () => true;
     const isEpic = it => it?.hierarchyLevel === 1 || /^epic$/i.test(it?.name || "");
     const by = new Map();
-    for (const i of this.issues.filter(keep)) {
+    for (const i of this.ordered().filter(keep)) {
       const f = i.fields || {};
       let id, name, last = false, epic = null;
       if (mode === "assignee") {
@@ -991,9 +1019,10 @@ export default class Jira extends View {
 
   boardBody() {
     const t = theme();
-    // The columns share the board's width (padding 10 a side, gaps of 8), never narrower than 220: past that it scrolls.
-    const cols = boardColumns(this.issues, this.picked()), n = Math.max(1, cols.length);
-    const colW = Math.max(220, Math.floor(((this.size?.width ?? 1100) - 20 - 8 * (n - 1)) / n));
+    // The columns share the board's width (padding 10 a side, gaps of 8), between 220 and 360 each: narrower scrolls,
+    // wider leaves room on the right.
+    const cols = boardColumns(this.ordered(), this.picked()), n = Math.max(1, cols.length);
+    const colW = Math.min(360, Math.max(220, Math.floor(((this.size?.width ?? 1100) - 20 - 8 * (n - 1)) / n)));
     return v_flex().size_full()
       .when(!!this.boardError, el => el.child(h_flex().mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6)
         .bg("#F871681f").border(1).border_color("#F8716866")
