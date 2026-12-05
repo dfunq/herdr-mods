@@ -559,6 +559,7 @@ export function installGithub(P) {
   P.ghSettingsInit = function (cx) {
     this.stTab = "integrations";
     this.intOn = { jira: enabled("jira"), github: enabled("github"), git: enabled("git") };
+    this.panesOn = shared("work.panes") === true;
     // Agents go by name here, as in the send dialog: the default saved is the name it looks for.
     this.defAgent = agentName((shared("jira.send") || {}).agent || "");
     this.agentList = liveAgents().map(a => a.name);
@@ -614,7 +615,13 @@ export function installGithub(P) {
         .child(note("Turned-off integrations leave the toolbar and stop refreshing."))
         .child(item("jira", "Jira", image("mods/work/icons/jira.svg").w(20).h(20), "Your issues and the sprint, via your twg login"))
         .child(item("github", "GitHub", svg(GH_ICON).w(20).h(20).text_color(t.foreground), "Open PRs in watched repos, via your gh login"))
-        .child(item("git", "Git", svg("mods/work/icons/git.svg").w(20).h(20).text_color(t.foreground), "Commit graph, staging and pushes for your watched repos' clones"));
+        .child(item("git", "Git", svg("mods/work/icons/git.svg").w(20).h(20).text_color(t.foreground), "Commit graph, staging and pushes for your watched repos' clones"))
+        .child(div().h(6))
+        .child(heading("PREVIEW"))
+        .child(h_flex().px(10).py(10).gap(10).items_center().rounded(8).border(1).border_color(t.border).mb(8)
+          .child(v_flex().flex_1().gap(2).child(div().text_size(12.5).font_semibold().child("Open tools as panes"))
+            .child(div().text_size(11).text_color(t.dim).child("Each toolbar button opens its tool as a pane in the current tab, on the right, instead of in the side panel. Move it like any pane; it stays where you put it.")))
+          .child(toggle("tg-panes", this.panesOn, () => { this.panesOn = !this.panesOn; })));
     } else if (this.stTab === "jira") {
       body = v_flex()
         .child(heading("MAX JIRA TICKETS"))
@@ -672,6 +679,7 @@ export function installGithub(P) {
     }
     const saveAll = () => {
       setShared("integrations", { ...this.intOn });
+      setShared("work.panes", this.panesOn);
       setShared("link", { on: this.linkSet.on, keys: this.keysInput.value().split(/[\s,]+/).map(k => k.trim().toUpperCase()).filter(Boolean) });
       setShared("github.watch", [...this.watchSel].sort());
       setShared("jira.send", { ...(shared("jira.send") || {}), agent: this.defAgent });

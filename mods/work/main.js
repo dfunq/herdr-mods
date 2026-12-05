@@ -6,7 +6,7 @@ import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } 
 import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./board.js";
 import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
 import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
-import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings } from "herdr";
+import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused } from "herdr";
 
 const STRIP = 48;
 const DIR = () => `${home()}/.herdr-jira`;
@@ -54,6 +54,30 @@ const whyWrite = e => { const m = String(e?.message || e); return m === TIMEOUT 
   ? "Jira didn't answer in time. The change may have gone through: check the issue before trying again." : why(e); };
 
 // A node of the shown layout by id (layout() is the tree as written, with saved clicks).
+// Preview (Settings › Integrations): each tool opens as a pane in the current tab, split off to the right of its
+// last terminal, instead of in the side panel. A pane is a tab's own: it moves, zooms and closes like any pane.
+export const toolPanes = () => shared("work.panes") === true;
+const PANE_NAMES = { jira: "Jira", github: "GitHub" };
+// The tool's pane in the shown tab: git's by its mod, Jira's and GitHub's (both the work mod) by the name given them.
+function toolPane(tool) {
+  const tab = focused()?.tab;
+  return panes().find(p => p.tab === tab && (tool === "git" ? p.mod === "git" : p.mod === "work" && p.name === PANE_NAMES[tool]));
+}
+// A new tool pane takes the width the last one had (shared "work.pane.width", which tool panes keep up to date).
+// It splits the tab's last terminal, so a second tool doesn't halve the first; the pane names itself (paneSize).
+function openToolPane(tool) {
+  const tab = focused()?.tab, mine = panes().filter(p => p.tab === tab);
+  const at = mine.filter(p => p.terminal).pop() || mine[mine.length - 1];
+  // One open at a time per tool and tab, whichever copy of this mod got the click or command.
+  const last = shared("work.pane.opening");
+  if (!at || (last?.tool === tool && last?.tab === tab && Date.now() - last.at < 2000)) return;
+  setShared("work.pane.opening", { tool, tab, at: Date.now() });
+  const width = Number(shared("work.pane.width")) || 440;
+  const dock = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, width };
+  run("pane.split", { direction: "right", pane: at.pane, mod: tool === "git" ? "git" : "work",
+    props: tool === "git" ? { pane: true, dock } : { pane: true, tool, dock } });
+}
+
 function findNode(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) { const found = findNode(child, id); if (found) return found; }
@@ -175,6 +199,8 @@ export default class Jira extends View {
     }
     // A tab opened with "Open as tab" (props {board: true}): the Jira board at full width, no toolbar strip.
     this.boardTab = !!p?.board;
+    // A tool pane (props {pane: true, tool}): Jira's list or GitHub's, at the pane's width, no toolbar strip.
+    this.paneTool = p?.pane ? (p.tool === "github" ? "github" : "jira") : null;
     this.view = tabOrder("jira.tabs.order", JIRA_VIEWS)[0]; this.issues = []; this.error = null; this.loading = false; this.query = "";
     this.input = InputState.new({ placeholder: "ABC-123, text, or JQL…" });
     this.filterName = InputState.new({ placeholder: "Name (optional)" });
@@ -195,10 +221,10 @@ export default class Jira extends View {
     this.input.on("focus", (_e, cx) => { this.suggest(); cx.notify(); });
     // A click on a suggestion lands after the blur, so the list goes a moment later.
     this.input.on("blur", (_e, cx) => cx.timer.after(200, cx => { this.sugg = null; cx.notify(); }));
-    try { this.tool = localStorage.getItem("jira.tool") || "jira"; } catch { this.tool = "jira"; }
+    try { this.tool = this.paneTool || localStorage.getItem("jira.tool") || "jira"; } catch { this.tool = "jira"; }
     this.ghInit(cx);
     if (checking()) return;
-    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if (c === "tool-github" || c === "tool-jira") this.setTool(c.slice(5)); cx.notify(); } });
+    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); else if (c === "panes" && !this.paneTool && !this.boardTab) setShared("work.panes", !toolPanes()); cx.notify(); } });
     this.load(cx);
     // Polls only while the window shows; a tick soon after it comes back catches up.
     // The layout's board behind the Terminal | Board switch polls only while it is the one shown.
@@ -592,7 +618,25 @@ export default class Jira extends View {
       .child(h_flex().flex_1().min_h(0).items_stretch().child(main).child(side));
   }
 
-  collapsed() { return !this.boardTab && (this.size?.width ?? 999) < 90; }
+  collapsed() { return !this.boardTab && !this.paneTool && (this.size?.width ?? 999) < 90; }
+
+  // A tool pane sizes itself once to the width asked for, then keeps the width it has for the next one.
+  paneSize(size, cx) {
+    const p = props();
+    if (!this.paneTool || checking()) return;
+    const w = size.width / (Number(settings()?.zoom) || 1);
+    if (p?.dock && !this.docked) {
+      this.docked = true;
+      let done = false;
+      try { done = !!localStorage.getItem(`dock.${p.dock.id}`); localStorage.setItem(`dock.${p.dock.id}`, "1"); } catch {}
+      // Just made, it has the keyboard. Its name is how the toolbar finds it again.
+      const me = panes().find(x => x.focused && x.mod === "work");
+      if (!done && me && !me.name) run("pane.rename", { pane: me.pane, name: PANE_NAMES[this.paneTool] });
+      if (!done && me && w - p.dock.width > 40) { run("pane.resize", { direction: "right", pane: me.pane, px: Math.round(w - p.dock.width) }); return; }
+    }
+    this.widthTimer?.cancel();
+    this.widthTimer = cx.timer.after(600, () => { if (Math.abs((Number(shared("work.pane.width")) || 0) - w) > 4) setShared("work.pane.width", Math.round(w)); });
+  }
 
   toggle() {
     if (this.collapsed()) {
@@ -689,6 +733,14 @@ export default class Jira extends View {
   // One width for every tool: the git block plus this toolbar opens as wide as the Jira and
   // GitHub panel ("jira.width"), and a drag of either is kept for the others.
   setTool(tool) {
+    if (toolPanes() && !checking()) {
+      // Panes: the panel stays folded to the toolbar; the tool's pane in this tab is reused, else one is made.
+      if (!this.collapsed()) this.toggle();
+      if (this.gitOpen()) this.hideGit();
+      const open = toolPane(tool);
+      if (open) run("pane.focus", { pane: open.pane }); else openToolPane(tool);
+      return;
+    }
     const wasGit = this.gitOpen();
     this.tool = tool;
     try { localStorage.setItem("jira.tool", tool); } catch {}
@@ -716,11 +768,13 @@ export default class Jira extends View {
     // Git turned off in Settings while its panel shows: close it.
     if (!enabled("git") && this.gitOpen() && !checking()) this.hideGit();
     const btn = (id, tool, icon, count, bad, loading) => {
-      const active = tool === "git" ? this.gitOpen() : open && this.tool === tool;
+      const asPane = toolPanes(), pane = asPane && !checking() ? toolPane(tool) : null;
+      const active = asPane ? !!pane : tool === "git" ? this.gitOpen() : open && this.tool === tool;
       return v_flex().id(id).w(36).py(6).gap(3).items_center().rounded(8)
         .when(active, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
-          if (active && tool === "git") this.hideGit();
+          if (pane) run("pane.close", { pane: pane.pane });
+          else if (active && tool === "git") this.hideGit();
           else if (active) this.toggle();
           else this.setTool(tool);
           cx.notify();
@@ -733,7 +787,7 @@ export default class Jira extends View {
       .when(enabled("jira"), el => el.child(btn("tb-jira", "jira", image("mods/work/icons/jira.svg").w(18).h(18), this.issues.length + (this.more ? "+" : ""), !!this.error, this.loading)))
       .when(enabled("github"), el => el.child(btn("tb-github", "github", svg(GH_ICON).w(18).h(18).text_color(t.foreground), (this.prs || []).length + (this.ghKind !== "issue" && (this.ghTotal || 0) > (this.prs || []).length ? "+" : ""), !!this.ghError && this.ghError !== "no-repos", this.ghLoading)))
       // The git panel's count is its changed files (the git mod publishes shared "git.changes").
-      .when(!!this.gitSide() && enabled("git"), el => el.child(btn("tb-git", "git", svg("mods/work/icons/git.svg").w(18).h(18).text_color(t.foreground),
+      .when((!!this.gitSide() || toolPanes()) && enabled("git"), el => el.child(btn("tb-git", "git", svg("mods/work/icons/git.svg").w(18).h(18).text_color(t.foreground),
         shared("git.changes") ?? 0, false, false)))
       .child(div().flex_1())
       .child(this.icon("tb-refresh", "↻", cx => { this.load(cx); this.ghLoad(cx); }, { size: 16 }))
@@ -1167,15 +1221,15 @@ export default class Jira extends View {
     if (this.prRef) return this.renderPR();
     if (this.ghSettingsMode) return this.renderGhSettings();
     const t = theme();
-    return h_flex().id("root").size_full().bg(t.chrome).text_color(t.foreground)
+    return h_flex().id("root").size_full().bg(this.paneTool ? t.background : t.chrome).text_color(t.foreground)
       // A press that didn't start on a card ends any drag left over (one released outside the window never saw its
       // mouse-up). A card's own press reaches this handler right after the card's, still marked fresh.
       .on_mouse_down("left", (_e, cx) => { const d = this.cardDrag; if (d?.fresh) d.fresh = false; else if (d) { this.cardDrag = null; cx.notify(); } })
       .on_mouse_up("left", (_e, cx) => { if (this.tabDrag || this.cardDrag) { this.tabDrag = null; this.cardDrag = null; cx.notify(); } })
-      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
+      .on_size_change((size, cx) => { this.size = size; this.paneSize(size, cx); cx.notify(); })
       .when(!this.collapsed() && (enabled("jira") || enabled("github")), el => el.child(
         !this.boardTab && ((this.tool === "github" && enabled("github")) || !enabled("jira")) ? this.renderGithub() : this.jiraPanel()))
-      .when(!this.boardTab, el => el.child(this.toolbar()));
+      .when(!this.boardTab && !this.paneTool, el => el.child(this.toolbar()));
   }
 
   jiraPanel() {

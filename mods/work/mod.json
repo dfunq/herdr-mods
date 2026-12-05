@@ -1,1 +1,6 @@
-{ "place": "none" }
+{
+  "place": "none",
+  "palette": [
+    { "title": "Work: Open tools as panes (preview, on or off)", "command": "work.panes", "group": "Work", "words": "git jira github pane split dock" }
+  ]
+}

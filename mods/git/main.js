@@ -20,7 +20,7 @@
 
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, layout, checking, window as app, shared, setShared, home } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, layout, checking, window as app, shared, setShared, home, props, run } from "herdr";
 import * as fs from "fs/promises";
 import { clones, locate, matches, commitMatches, nameMatches } from "./repos.js";
 import * as P from "./parse.js";
@@ -63,8 +63,9 @@ function location() {
 }
 
 // Whether this mod's block is on screen: no block around it hidden, and every stack around it
-// showing its way. A copy outside the layout (a window) counts as shown.
+// showing its way. A copy outside the layout (a window, or a pane the work toolbar opened) counts as shown.
 function visible() {
+  if (props()?.pane) return true;
   const walk = (node, shown) => {
     if (!node || typeof node !== "object") return null;
     const here = shown && !node.hidden;
@@ -803,14 +804,31 @@ export default class Git extends View {
         .child(div().flex_1()));
   }
 
+  // A pane the work toolbar opened (props {pane: true, dock}) sizes itself once to the width asked for, then keeps
+  // the width it has in shared "work.pane.width" for the next tool pane.
+  paneSize(size, cx) {
+    const p = props();
+    if (!p?.pane || checking()) return;
+    const w = size.width / (Number(settings()?.zoom) || 1);
+    if (p.dock && !this.docked) {
+      this.docked = true;
+      const done = recall(`dock.${p.dock.id}`);
+      store(`dock.${p.dock.id}`, "1");
+      const me = panes().find((x) => x.focused && x.mod === MOD);
+      if (!done && me && w - p.dock.width > 40) { run("pane.resize", { direction: "right", pane: me.pane, px: Math.round(w - p.dock.width) }); return; }
+    }
+    this.widthTimer?.cancel();
+    this.widthTimer = cx.timer.after(600, () => { if (Math.abs((Number(shared("work.pane.width")) || 0) - w) > 4) setShared("work.pane.width", Math.round(w)); });
+  }
+
   render(cx) {
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
     if (!checking() && JSON.stringify(this.loc()) !== this.at?.key && this.shows()) this.refresh(cx);
     const height = (this.size.height || 600) / zoom;
     const lowerPx = Math.max(LEAST, Math.min(height - HEAD_PX - LEAST, height * this.split));
     return v_flex().id("git-root").relative().size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
-      .bg(t.chrome).border_l(1).border_color(t.border)
-      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
+      .bg(props()?.pane ? t.background : t.chrome).when(!props()?.pane, (el) => el.border_l(1).border_color(t.border))
+      .on_size_change((size, cx) => { this.size = size; this.paneSize(size, cx); cx.notify(); })
       .on_window_mouse_move((e, cx) => {
         if (!this.drag) return;
         if (e.pressed_button !== "left") { this.drag = null; store("git.split", String(this.split)); return; }
