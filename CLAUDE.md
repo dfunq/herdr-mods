@@ -2,7 +2,7 @@
 
 The README covers what's here and how users install it. This file is the handoff for changing and releasing it.
 
-**This repo is public.** Nothing committed may name a real person, company, machine, home folder, Jira site, project or ticket key, peerlink agent or space, including in commit messages and release notes. Nothing org-specific may be hardcoded: the Jira site (from the user's own twg login), project keys (the panel's link keys, shared state `link.keys`, which also scope the Sprint tab) and the default agent (shared `jira.send.agent`, else the first live agent) all come from the user's own settings. Before every push: `git grep -niE '<the names you know from this machine>'` and `git log -1 --format=%an`.
+**This repo is public.** Nothing committed may name a real person, company, machine, home folder, Jira site, project or ticket key, peerlink agent or space, including in commit messages and release notes. The one exception is the credit an outside project's license requires for code adapted from it (its copyright headers, NOTICE and license file, as in `mods/git/`): keep those exactly as that project wrote them. Nothing org-specific may be hardcoded: the Jira site (from the user's own twg login), project keys (the panel's link keys, shared state `link.keys`, which also scope the Sprint tab) and the default agent (shared `jira.send.agent`, else the first live agent) all come from the user's own settings. Before every push: `git grep -niE '<the names you know from this machine>'` and `git log -1 --format=%an`.
 
 **No ticket keys anywhere.** A tracker key (`ABC-123`) in a commit subject, PR title, branch name, release note, comment or doc names a private project. Check before every push:
 
