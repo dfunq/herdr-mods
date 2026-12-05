@@ -1155,9 +1155,15 @@ export default class Jira extends View {
     const t = theme();
     // A wide board puts its filter controls on the search row, to the right of the JQL box.
     const wide = this.board() && (this.size?.width ?? 0) >= 900;
-    const tools = wide && !this.error && this.issues.length > 0 ? this.pills(this.groups(), true) : null;
+    const parts = !this.error && this.issues.length > 0 ? this.pills(this.groups(), true) : null;
+    const tools = wide ? parts : null;
+    // Dropdowns draw over the list or board (absolute, painted last), never pushing it down.
+    const W = this.size?.width ?? 0, top = 82; // under the 42 px header and the 40 px search row
+    const leftMenu = this.sugg?.items.length ? this.suggestions() : this.cheat ? this.cheats() : this.fmenu ? this.filterMenu() : null;
+    // On the wide board the left menus end under the ? button: the row less its padding, the gap and the controls.
+    const leftW = wide ? Math.max(300, W - 24 - (this.toolsW || 0)) : null;
     const at = this.at ? `${this.at.getHours()}:${String(this.at.getMinutes()).padStart(2, "0")}` : "";
-    return v_flex().flex_1().min_w(0).h_full()
+    return v_flex().relative().flex_1().min_w(0).h_full()
       .child(h_flex().px(10).h(42).gap(4).items_center().border_b(1).border_color(t.border)
         .child(image("mods/work/icons/jira.svg").w(16).h(16).flex_none())
         .child(div().pl(2).font_semibold().text_size(13).child("Jira"))
@@ -1188,19 +1194,18 @@ export default class Jira extends View {
           .text_size(13).font_semibold().text_color(this.cheat ? t.accent : t.muted)
           .on_click((_e, cx) => { this.cheat = !this.cheat; this.fmenu = false; cx.notify(); })
           .child("?"))
-        .when(!!tools, el => el.child(div().w(24).flex_none()).child(tools.bar)))
+        .when(!!tools, el => el.child(div().w(24).flex_none()).child(div().id("tools").flex_none()
+          .on_size_change((size, cx) => { if (Math.round(size.width) !== Math.round(this.toolsW || 0)) { this.toolsW = size.width; cx.notify(); } })
+          .child(tools.bar))))
       .when(!!this.jqlErr, el => el.child(h_flex().mx(10).mb(6).px(8).py(5).gap(6).rounded(6).border(1).border_color(t.blocked)
         .child(div().flex_none().text_size(11).font_semibold().text_color(t.blocked).child("JQL"))
         .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.foreground).child(this.jqlErr))))
-      .when(!!this.sugg?.items.length, el => el.child(this.suggestions()))
-      .when(!!this.cheat, el => el.child(this.cheats()))
-      .when(!!this.fmenu, el => el.child(this.filterMenu()))
-      // Under the controls, at the right edge.
-      .when(!!tools?.menu, el => el.child(h_flex().justify_end().child(tools.menu)))
-      .when(!tools && !this.error && this.issues.length > 0, el => el.child(this.pills(this.groups())))
+      .when(!tools && !!parts, el => el.child(parts.bar.px(10).pb(6)))
       .child(this.board() && !this.error && this.issues.length
         ? div().flex_1().min_h(0).child(this.boardBody())
-        : div().flex_1().id("list").overflow_y_scrollbar().child(this.body()));
+        : div().flex_1().id("list").overflow_y_scrollbar().child(this.body()))
+      .when(!!leftMenu, el => el.child(div().absolute().top(top).left(0).when(leftW != null, d => d.w(leftW)).when(leftW == null, d => d.right(0)).child(leftMenu)))
+      .when(!!parts?.menu, el => el.child(div().absolute().top(wide ? top : top + 32).when(wide, d => d.right(0)).when(!wide, d => d.left(0).right(0)).child(parts.menu)));
   }
 }
 
