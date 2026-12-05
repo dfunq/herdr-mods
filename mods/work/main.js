@@ -58,6 +58,8 @@ const whyWrite = e => { const m = String(e?.message || e); return m === TIMEOUT 
 // same in every space and tab; "pane" opens it as a pane in the current tab, split off to the right of its last
 // terminal. A pane is that tab's own: it moves, zooms and closes like any pane.
 export const toolPanes = () => { try { return layoutOptions()?.tools_open === "pane"; } catch { return false; } };
+// "Tool panes follow you" (off by default): the tool panes open in the tab you switch to and close where you were.
+const toolsFollow = () => { try { return toolPanes() && layoutOptions()?.tools_follow === true; } catch { return false; } };
 const PANE_NAMES = { jira: "Jira", github: "GitHub" };
 // The tool's pane in the shown tab: git's by its mod, Jira's and GitHub's (both the work mod) by the name given them.
 function toolPane(tool) {
@@ -229,6 +231,8 @@ export default class Jira extends View {
     this.load(cx);
     // Polls only while the window shows; a tick soon after it comes back catches up.
     // The layout's board behind the Terminal | Board switch polls only while it is the one shown.
+    // The toolbar's copy carries open tool panes along to the tab you switch to (toolsFollow).
+    if (!this.paneTool && !this.boardTab && !checking()) cx.timer.every(500, () => this.follow());
     cx.timer.every(15000, cx => { if (shown() && !this.boardHidden() && Date.now() - (this.loadedAt || 0) >= 120000) this.load(cx); });
   }
 
@@ -617,6 +621,28 @@ export default class Jira extends View {
         : [div().text_size(12.5).text_color(t.dim).child("No comments yet.")]);
     return v_flex().size_full().bg(t.popover).text_color(t.foreground).child(head).child(this.linkBar())
       .child(h_flex().flex_1().min_h(0).items_stretch().child(main).child(side));
+  }
+
+  // The tool panes open in the tab shown, kept as you look at it; when another tab is shown, they close in the
+  // last one and open in this one (one that's there already is kept).
+  follow() {
+    if (!toolsFollow()) { this.followTab = null; return; }
+    // A new pane takes the keyboard: once it has sized and named itself, the pane you switched to gets it back.
+    if (this.refocus && Date.now() >= this.refocus.at) { run("pane.focus", { pane: this.refocus.pane }); this.refocus = null; }
+    const tab = focused()?.tab;
+    if (!tab) return;
+    if (tab === this.followTab) { this.followOpen = ["git", "jira", "github"].filter(t => toolPane(t)); return; }
+    const from = this.followTab, carry = this.followOpen || [];
+    this.followTab = tab;
+    if (!from || !carry.length) return;
+    const here = panes().find(p => p.tab === tab && p.focused);
+    let made = false;
+    for (const tool of carry) {
+      const old = panes().find(p => p.tab === from && (tool === "git" ? p.mod === "git" : p.mod === "work" && p.name === PANE_NAMES[tool]));
+      if (old) run("pane.close", { pane: old.pane });
+      if (!toolPane(tool)) { openToolPane(tool); made = true; }
+    }
+    if (made && here) this.refocus = { pane: here.pane, at: Date.now() + 900 };
   }
 
   collapsed() { return !this.boardTab && !this.paneTool && (this.size?.width ?? 999) < 90; }

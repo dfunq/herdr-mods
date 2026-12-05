@@ -158,6 +158,17 @@
             }
           ]
         }
+      },
+      {
+        "name": "tools-follow: option",
+        "op": "option",
+        "key": "tools_follow",
+        "value": {
+          "kind": "switch",
+          "label": "Tool panes follow you",
+          "description": "With tools in a pane: when you switch to another tab, space or agent, the tool panes open there and close where you were.",
+          "default": false
+        }
       }
     ]
   }
