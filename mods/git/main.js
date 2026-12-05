@@ -199,7 +199,7 @@ export default class Git extends View {
     // The open menu covers the panel: its list scrolls, the graph or refs behind it don't.
     return div().id("git-menu-wrap").absolute().top(0).left(0).right(0).bottom(0)
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-      .child(div().id("git-menu-dismiss").absolute().top(0).left(0).right(0).bottom(0).on_click((_e, cx) => { this.menu = false; cx.notify(); }))
+      .child(div().id("git-menu-dismiss").absolute().top(0).left(0).right(0).bottom(0).on_click((_e, cx) => { cx.stop_propagation(); this.menu = false; cx.notify(); }))
       .child(v_flex().id("git-menu").absolute().top(80).left(10).right(10).max_h(340).p(6).gap(6).rounded(8)
         .bg(t.raised).border_1().border_color(t.border).overflow_hidden()
         .on_click((_e, cx) => cx.stop_propagation())
