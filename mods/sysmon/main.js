@@ -10,7 +10,7 @@ import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCa
 import { MAC_SCRIPT, parseMac, LINUX_SCRIPT, parseLinux, WIN_COUNTERS, NVIDIA_ARGS, parseTypeperf, parseNvidia, blank, gb } from "./read.js";
 
 const TICK = 2000;
-const USAGE_EVERY = 180000;    // the usage endpoint, while the Usage view is shown (it rate-limits at once a minute)
+const USAGE_EVERY = 300000;    // the usage endpoint, at most every 5 minutes while the Usage view is shown (it rate-limits)
 const USAGE_BACKOFF = 600000;  // after it failed (offline, rate-limited, signed out)
 
 export default class SysMon extends View {
