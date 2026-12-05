@@ -148,7 +148,7 @@ export default class SysMon extends View {
       else if (this.uNote || (age != null && age > 3 * USAGE_EVERY)) note = `${age == null ? "" : span(age) + " ago"}${this.uNote ? ` · ${this.uNote}` : ""}`;
     }
     // Below the metrics, centered; how old the usage reading is (or why) sits just above it.
-    return v_flex().id("foot").pt(4).gap(3).items_center().text_size(10)
+    return v_flex().id("foot").pt(4).pb(8).gap(3).items_center().text_size(10)
       .when(!!note, el => el.child(div().text_color(t.dim).truncate().child(note)))
       .child(h_flex().h(18).flex_none().rounded(5).border(1).border_color(t.border).overflow_hidden()
         .child(tab("system", "system", "System"))
