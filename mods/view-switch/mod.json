@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Terminal | Board",
+  "palette": [
+    { "title": "Show terminals", "command": "layout.select", "args": { "stack": "view", "child": "main" }, "words": "tabs panes main view" },
+    { "title": "Show Jira board", "command": "layout.select", "args": { "stack": "view", "child": "board" }, "words": "kanban work view" }
+  ]
+}
