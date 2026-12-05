@@ -919,7 +919,7 @@ export default class Jira extends View {
     const dragged = d?.key === i.key && d.over !== d.from;
     return v_flex().id(`c-${i.key}`).p(8).gap(5).rounded(6).border(1).border_color(dragged ? t.accent : t.border).bg(t.surface)
       .when(dragged || !!moving, el => el.opacity(0.5)).hover(s => s.bg(t.hover))
-      .on_mouse_down("left", (_e, cx) => { if (!moving) { this.cardDrag = { key: i.key, from: col.name, over: col.name }; cx.notify(); } })
+      .on_mouse_down("left", (_e, cx) => { if (!moving) { this.cardDrag = { key: i.key, from: col.name, over: col.name, fresh: true }; cx.notify(); } })
       .on_click(() => this.showDetail(i.key))
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(image(typeIcon(f.issuetype)).w(14).h(14).flex_none())
@@ -1014,6 +1014,9 @@ export default class Jira extends View {
     if (this.ghSettingsMode) return this.renderGhSettings();
     const t = theme();
     return h_flex().id("root").size_full().bg(t.chrome).text_color(t.foreground)
+      // A press that didn't start on a card ends any drag left over (one released outside the window never saw its
+      // mouse-up). A card's own press reaches this handler right after the card's, still marked fresh.
+      .on_mouse_down("left", (_e, cx) => { const d = this.cardDrag; if (d?.fresh) d.fresh = false; else if (d) { this.cardDrag = null; cx.notify(); } })
       .on_mouse_up("left", (_e, cx) => { if (this.tabDrag || this.cardDrag) { this.tabDrag = null; this.cardDrag = null; cx.notify(); } })
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .when(!this.collapsed() && (enabled("jira") || enabled("github")), el => el.child(
