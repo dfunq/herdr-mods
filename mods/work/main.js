@@ -5,7 +5,7 @@ import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
 import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./board.js";
 import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
-import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
+import { search, getIssue, onWindows, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused, layoutOptions } from "herdr";
 
 const STRIP = 48;
@@ -128,7 +128,7 @@ const sprintChip = (sp, t) => {
 // The default agent is set with the "Make default" checkbox in the send dialog (shared state "jira.send"); until set, the first live agent.
 // It is kept by name; one saved as an agent's id still finds its agent.
 const defaultAgent = () => agentName((shared("jira.send") || {}).agent || "");
-const sendLog = line => { try { const stamp = `${new Date().toISOString()} ${String(line)}`; if (window().platform === "windows") exec("powershell", ["-NoProfile", "-Command", `Add-Content -LiteralPath '${home()}\\.herdr-jira\\send.log' -Value '${stamp.replace(/'/g, "''")}'`]); else exec("/bin/sh", ["-c", 'printf "%s\\n" "$1" >> "$2"', "sh", stamp, `${DIR()}/send.log`]); } catch {} };
+const sendLog = line => { try { const stamp = `${new Date().toISOString()} ${String(line)}`; if (onWindows()) exec("powershell", ["-NoProfile", "-Command", `Add-Content -LiteralPath '${home()}\\.herdr-jira\\send.log' -Value '${stamp.replace(/'/g, "''")}'`]); else exec("/bin/sh", ["-c", 'printf "%s\\n" "$1" >> "$2"', "sh", stamp, `${DIR()}/send.log`]); } catch {} };
 const ticketLine = (issue, site) => {
   const f = issue.fields || {};
   return `Jira ${issue.key} (${[f.issuetype?.name, f.status?.name, f.priority?.name].filter(Boolean).join(", ")}): ${f.summary || ""}${site ? ` - ${site}/browse/${issue.key}` : ""}`;
@@ -742,7 +742,7 @@ export default class Jira extends View {
     cx.spawn(async cx => {
       let out;
       try {
-        const r = await exec(window().platform === "windows" ? "python" : "python3", [`${DIR()}/stt.py`], { timeout: 610000 });
+        const r = await exec(onWindows() ? "python" : "python3", [`${DIR()}/stt.py`], { timeout: 610000 });
         try { out = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { out = { error: (r.stderr || r.stdout || "dictation failed").trim().split("\n").pop() }; }
       } catch (e) { out = { error: String(e?.message || e) }; }
       poll.cancel();
@@ -756,7 +756,7 @@ export default class Jira extends View {
   stopDictation() {
     if (!this.dictating) return;
     this.dictDiscard = true; this.dictPoll?.cancel();
-    exec(window().platform === "windows" ? "python" : "python3", [`${DIR()}/stt.py`, "stop"], { timeout: 5000 }).catch(() => {});
+    exec(onWindows() ? "python" : "python3", [`${DIR()}/stt.py`, "stop"], { timeout: 5000 }).catch(() => {});
   }
   close() { this.stopDictation(); }
 
