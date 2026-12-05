@@ -30,6 +30,8 @@ export default class SysMon extends View {
       if (kept?.u) { this.u = { ...kept.u, live: false }; this.uNext = (kept.at || 0) + USAGE_EVERY; }
     } catch {}
     if (checking()) return;
+    // Who's signed in, on load too: a kept reading means no fetch for a while.
+    cx.spawn(async cx => { this.account = accountOf(await readTextFile(`${home()}/.claude.json`).catch(() => "") ?? ""); cx.notify(); });
     cx.timer.every(TICK, (cx) => this.tick(cx));
     this.tick(cx);
   }
@@ -161,8 +163,8 @@ export default class SysMon extends View {
         .child(svg(`mods/sysmon/icons/${icon}.svg`).w(11).h(11).flex_none().text_color(on ? t.accent : t.dim))
         .child(label);
     };
-    // Below the metrics, centered.
-    return v_flex().id("foot").pt(4).pb(5).gap(3).items_center().text_size(10)
+    // Above the readings, centered.
+    return v_flex().id("foot").pb(4).gap(3).items_center().text_size(10)
       .child(h_flex().h(18).flex_none().rounded(5).border(1).border_color(t.border).overflow_hidden()
         .child(tab("system", "system", "System"))
         .child(div().w(1).h_full().bg(t.border))
@@ -179,12 +181,14 @@ export default class SysMon extends View {
 
   render() {
     const t = theme(), r = this.r;
-    const root = v_flex().id("root").size_full().justify_end().px(16).gap(2).text_size(11).text_color(t.foreground);
+    // The System | Usage switch on top, then the readings; in Usage, the signed-in account last.
+    const root = v_flex().id("root").size_full().justify_center().px(16).gap(2).text_size(11).text_color(t.foreground)
+      .child(this.header());
     if (this.view === "claude")
-      return root.when(!!this.account || !!this.note(), el => el.child(h_flex().id("acct").w_full().justify_center().gap(4).text_size(10).min_w(0)
+      return root.child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week))
+        .when(!!this.account || !!this.note(), el => el.child(h_flex().id("acct").w_full().pt(2).justify_center().gap(4).text_size(10).min_w(0)
           .when(!!this.account, el => el.child(div().min_w(0).truncate().text_color("#F5B27A").child(this.account)))
-          .when(!!this.note(), el => el.child(div().flex_none().text_color(t.dim).child(`· ${this.note()}`)))))
-        .child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week)).child(this.header());
+          .when(!!this.note(), el => el.child(div().flex_none().text_color(t.dim).child(`· ${this.note()}`)))));
     const pct = n => n == null ? "n/a" : `${Math.round(n)}%`;
     const mem = r.memTotal ? 100 * (r.memUsed ?? 0) / r.memTotal : null;
     const ram = r.memUsed != null && r.memTotal ? `${gb(r.memUsed)}/${gb(r.memTotal)} GB` : "n/a";
@@ -192,7 +196,7 @@ export default class SysMon extends View {
     return root
       .child(this.row("cpu", "CPU", r.cpu, pct(r.cpu)))
       .child(this.row("ram", "RAM", mem, ram))
-      .child(this.row("gpu", "GPU", r.gpu, r.gpu == null ? "n/a" : pct(r.gpu) + vram))
-      .child(this.header());
+      .child(this.row("gpu", "GPU", r.gpu, r.gpu == null ? "n/a" : pct(r.gpu) + vram));
   }
+
 }
