@@ -1,11 +1,12 @@
 // System monitor: this computer's CPU %, memory used/total and GPU % (with GPU memory where the
 // platform reports it). One reader process every 2 seconds, none while the window is hidden.
+// Two layout slots (above the spaces, or at the bottom) and a layout option picks one.
 // A System | Claude switch on top swaps in the Claude account's usage against its limits
 // (5-hour and 7-day percent used, and when each resets), read once a minute while shown.
 // See usage.js for where that comes from. The choice is remembered.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, theme, checking, window, home, readTextFile, run } from "herdr";
+import { exec, theme, checking, window, home, readTextFile, run, layoutOptions, props } from "herdr";
 import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCache, accountOf, span } from "./usage.js";
 import { MAC_SCRIPT, parseMac, LINUX_SCRIPT, parseLinux, WIN_COUNTERS, NVIDIA_ARGS, parseTypeperf, parseNvidia, blank, gb } from "./read.js";
 
@@ -16,7 +17,11 @@ const USAGE_EVERY = 300000;    // the usage endpoint, at most every 5 minutes wh
 const USAGE_BACKOFF = 600000;  // after it failed (offline, rate-limited, signed out)
 
 export default class SysMon extends View {
+  // The layout has two slots, above the spaces (props.position "top") and at the bottom; the
+  // "System Monitor and Usage position" option shows one. Only the shown one reads.
   init(_props, cx) {
+    this.pos = props()?.position === "top" ? "top" : "bottom";
+    this.id = this.pos === "top" ? "sysmon-top" : "sysmon";
     this.r = blank();
     this.busy = false;
     this.n = 0;
@@ -33,7 +38,7 @@ export default class SysMon extends View {
     } catch {}
     try { this.folded = localStorage.getItem("sysmon.folded") === "1"; } catch { this.folded = false; }
     if (checking()) return;
-    if (this.folded) run("layout.resize", { id: "sysmon", px: FOLDED_PX });
+    if (this.folded) run("layout.resize", { id: this.id, px: FOLDED_PX });
     // Who's signed in, on load too: a kept reading means no fetch for a while.
     cx.spawn(async cx => { this.account = accountOf(await readTextFile(`${home()}/.claude.json`).catch(() => "") ?? ""); cx.notify(); });
     cx.timer.every(TICK, (cx) => this.tick(cx));
@@ -42,7 +47,7 @@ export default class SysMon extends View {
 
   tick(cx) {
     // Hidden, minimized or covered: skip the read; the next tick after it shows again resumes.
-    if (this.busy || this.folded || window()?.visible === false) return;
+    if (this.busy || this.folded || !this.on || window()?.visible === false) return;
     if (this.view === "claude") {
       // The countdowns move between reads, so redraw anyway.
       if (Date.now() < this.uNext) { cx.notify(); return; }
@@ -60,11 +65,28 @@ export default class SysMon extends View {
     });
   }
 
+  active() {
+    const o = layoutOptions();
+    return o.system_monitor !== false && (o.system_monitor_position ?? "bottom") === this.pos;
+  }
+
+  // The other slot may have folded or switched view while this one was hidden.
+  sync() {
+    try {
+      this.folded = localStorage.getItem("sysmon.folded") === "1";
+      this.view = localStorage.getItem("sysmon.view") === "claude" ? "claude" : "system";
+      // And its usage reading, so moving it doesn't ask the rate-limited endpoint again.
+      const kept = JSON.parse(localStorage.getItem("sysmon.usage") || "null");
+      if (kept?.u && (kept.at || 0) + USAGE_EVERY > this.uNext) { this.u = { ...kept.u, live: false }; this.uNext = (kept.at || 0) + USAGE_EVERY; }
+    } catch {}
+  }
+
   // Fold to the switch alone, or open again (picking System or Usage while folded opens it too).
   fold(on, cx) {
     this.folded = on;
     try { localStorage.setItem("sysmon.folded", on ? "1" : "0"); } catch {}
-    run("layout.resize", { id: "sysmon", px: on ? FOLDED_PX : OPEN_PX });
+    // Both slots, so moving it keeps the fold.
+    for (const id of ["sysmon", "sysmon-top"]) run("layout.resize", { id, px: on ? FOLDED_PX : OPEN_PX });
     cx.notify();
     if (!on) this.tick(cx);
   }
@@ -200,8 +222,12 @@ export default class SysMon extends View {
 
   render() {
     const t = theme(), r = this.r;
+    // layoutOptions() is read here; tick goes by the last render. Shown again: catch up with the other slot.
+    const on = this.active();
+    if (on && this.on === false) this.sync();
+    this.on = on;
     // The System | Usage switch on top, then the readings; in Usage, the signed-in account last.
-    const root = v_flex().id("root").size_full().justify_start().pt(8).px(16).gap(2).border_t(1).border_color(t.border).text_size(11).text_color(t.foreground)
+    const root = v_flex().id("root").size_full().justify_start().pt(8).px(16).gap(2).when(this.pos === "top", el => el.border_b(1)).when(this.pos !== "top", el => el.border_t(1)).border_color(t.border).text_size(11).text_color(t.foreground)
       .child(this.header());
     if (this.folded) return root;
     if (this.view === "claude")

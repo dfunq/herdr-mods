@@ -7,12 +7,43 @@
   "options": {
     "system_monitor": {
       "kind": "switch",
-      "label": "System monitor",
-      "description": "CPU, memory and GPU use at the bottom of the sidebar.",
+      "label": "System Monitor and Usage",
+      "description": "CPU, memory and GPU use, or the Claude account's usage, in the sidebar.",
       "default": true,
       "set": {
         "off": {
           "sysmon": {
+            "hidden": true
+          },
+          "sysmon-top": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "system_monitor_position": {
+      "kind": "choice",
+      "label": "System Monitor and Usage position",
+      "description": "Pin it above the spaces or at the bottom of the sidebar.",
+      "default": "bottom",
+      "choices": [
+        {
+          "value": "top",
+          "label": "Top"
+        },
+        {
+          "value": "bottom",
+          "label": "Bottom"
+        }
+      ],
+      "set": {
+        "top": {
+          "sysmon": {
+            "hidden": true
+          }
+        },
+        "bottom": {
+          "sysmon-top": {
             "hidden": true
           }
         }
@@ -35,6 +66,19 @@
             "px": 46
           },
           "window_drag": true
+        },
+        {
+          "id": "sysmon-top",
+          "type": "block",
+          "content": {
+            "mod": "sysmon",
+            "props": {
+              "position": "top"
+            }
+          },
+          "size": {
+            "px": 90
+          }
         },
         {
           "id": "sidebar-lists",
