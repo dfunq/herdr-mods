@@ -5,11 +5,13 @@
 // See usage.js for where that comes from. The choice is remembered.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, theme, checking, window, home, readTextFile } from "herdr";
+import { exec, theme, checking, window, home, readTextFile, run } from "herdr";
 import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCache, accountOf, span } from "./usage.js";
 import { MAC_SCRIPT, parseMac, LINUX_SCRIPT, parseLinux, WIN_COUNTERS, NVIDIA_ARGS, parseTypeperf, parseNvidia, blank, gb } from "./read.js";
 
 const TICK = 2000;
+// The layout block's height open, and folded to just the System | Usage switch.
+const OPEN_PX = 90, FOLDED_PX = 34;
 const USAGE_EVERY = 300000;    // the usage endpoint, at most every 5 minutes while the Usage view is shown (it rate-limits)
 const USAGE_BACKOFF = 600000;  // after it failed (offline, rate-limited, signed out)
 
@@ -29,7 +31,9 @@ export default class SysMon extends View {
       const kept = JSON.parse(localStorage.getItem("sysmon.usage") || "null");
       if (kept?.u) { this.u = { ...kept.u, live: false }; this.uNext = (kept.at || 0) + USAGE_EVERY; }
     } catch {}
+    try { this.folded = localStorage.getItem("sysmon.folded") === "1"; } catch { this.folded = false; }
     if (checking()) return;
+    if (this.folded) run("layout.resize", { id: "sysmon", px: FOLDED_PX });
     // Who's signed in, on load too: a kept reading means no fetch for a while.
     cx.spawn(async cx => { this.account = accountOf(await readTextFile(`${home()}/.claude.json`).catch(() => "") ?? ""); cx.notify(); });
     cx.timer.every(TICK, (cx) => this.tick(cx));
@@ -38,7 +42,7 @@ export default class SysMon extends View {
 
   tick(cx) {
     // Hidden, minimized or covered: skip the read; the next tick after it shows again resumes.
-    if (this.busy || window()?.visible === false) return;
+    if (this.busy || this.folded || window()?.visible === false) return;
     if (this.view === "claude") {
       // The countdowns move between reads, so redraw anyway.
       if (Date.now() < this.uNext) { cx.notify(); return; }
@@ -56,7 +60,17 @@ export default class SysMon extends View {
     });
   }
 
+  // Fold to the switch alone, or open again (picking System or Usage while folded opens it too).
+  fold(on, cx) {
+    this.folded = on;
+    try { localStorage.setItem("sysmon.folded", on ? "1" : "0"); } catch {}
+    run("layout.resize", { id: "sysmon", px: on ? FOLDED_PX : OPEN_PX });
+    cx.notify();
+    if (!on) this.tick(cx);
+  }
+
   show(view, cx) {
+    if (this.folded) this.fold(false, cx);
     if (this.view === view) return;
     this.view = view;
     try { localStorage.setItem("sysmon.view", view); } catch {}
@@ -164,11 +178,16 @@ export default class SysMon extends View {
         .child(label);
     };
     // Above the readings, centered.
-    return v_flex().id("foot").pb(4).gap(3).items_center().text_size(10)
+    // The chevron at the right folds the readings away and brings them back.
+    return h_flex().id("foot").relative().w_full().pb(4).justify_center().items_center().text_size(10)
       .child(h_flex().h(18).flex_none().rounded(5).border(1).border_color(t.border).overflow_hidden()
         .child(tab("system", "system", "System"))
         .child(div().w(1).h_full().bg(t.border))
-        .child(tab("claude", "usage", "Usage")));
+        .child(tab("claude", "usage", "Usage")))
+      .child(div().id("fold").absolute().right(0).top(0).w(18).h(18).flex().items_center().justify_center().rounded(4)
+        .cursor_pointer().text_size(10).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => this.fold(!this.folded, cx))
+        .child(this.folded ? "▴" : "▾"));
   }
 
   usageRow(id, label, w) {
@@ -184,6 +203,7 @@ export default class SysMon extends View {
     // The System | Usage switch on top, then the readings; in Usage, the signed-in account last.
     const root = v_flex().id("root").size_full().justify_start().pt(8).px(16).gap(2).border_t(1).border_color(t.border).text_size(11).text_color(t.foreground)
       .child(this.header());
+    if (this.folded) return root;
     if (this.view === "claude")
       return root.child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week))
         .when(!!this.account || !!this.note(), el => el.child(h_flex().id("acct").w_full().pt(2).justify_center().gap(4).text_size(10).min_w(0)
