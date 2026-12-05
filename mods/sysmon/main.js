@@ -182,7 +182,7 @@ export default class SysMon extends View {
   render() {
     const t = theme(), r = this.r;
     // The System | Usage switch on top, then the readings; in Usage, the signed-in account last.
-    const root = v_flex().id("root").size_full().justify_start().pt(8).px(16).gap(2).text_size(11).text_color(t.foreground)
+    const root = v_flex().id("root").size_full().justify_start().pt(8).px(16).gap(2).border_t(1).border_color(t.border).text_size(11).text_color(t.foreground)
       .child(this.header());
     if (this.view === "claude")
       return root.child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week))
