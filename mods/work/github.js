@@ -4,6 +4,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, window } from "herdr";
 import * as fs from "fs/promises";
+import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
 
 export const GH_ICON = "mods/work/icons/github.svg";
 // Only web and mail links are handed to the system: ticket and PR text can carry any link.
@@ -365,15 +366,19 @@ export function installGithub(P) {
     const current = () => this.prRef?.repo === repo && this.prRef?.number === number;
     cx.spawn(async cx => {
       try {
-        const d = await gql(`query($o:String!,$n:String!,$num:Int!){repository(owner:$o,name:$n){pullRequest(number:$num){
+        const d = await gql(`query($o:String!,$n:String!,$num:Int!){repository(owner:$o,name:$n){
+          squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed autoMergeAllowed deleteBranchOnMerge viewerPermission
+          pullRequest(number:$num){
           ${LIST_FIELDS} merged bodyHTML createdAt changedFiles comments{totalCount}
+          mergeable mergeStateStatus headRefOid autoMergeRequest{mergeMethod}
           labels(first:10){nodes{name color}}
           reviewRequests(first:10){nodes{requestedReviewer{... on User{login} ... on Team{name}}}}
           latestReviews(first:10){nodes{author{login} state submittedAt}}
           checkCommit: commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:40){nodes{
             ... on CheckRun{name conclusion status detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}}}`,
           { o: owner, n: name, num: number });
-        const pr = d.repository.pullRequest;
+        const { pullRequest: pr, ...settings } = d.repository;
+        if (pr) pr.repoMerge = settings;
         if (pr) this.prCache?.set(`${repo}#${number}`, pr);
         if (!current()) return;  // another PR was picked while this one loaded
         this.pr = pr;
@@ -404,9 +409,7 @@ export function installGithub(P) {
     }
     const st = prState(pr), fmt = iso => iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
     const roll = pr.checkCommit?.nodes?.[0]?.commit?.statusCheckRollup;
-    const ctx = (roll?.contexts?.nodes || []).map(n => n.name
-      ? { name: n.name, ok: n.conclusion, url: n.detailsUrl, pending: n.status !== "COMPLETED" }
-      : { name: n.context, ok: n.state, url: n.targetUrl, pending: n.state === "PENDING" });
+    const ctx = checkList(roll);
     const ckColor = c => c.pending ? YELLOW : /SUCCESS|NEUTRAL|SKIPPED/.test(c.ok || "") ? GREEN : RED;
     const label = text => div().pb(5).text_size(10.5).font_semibold().text_color(t.dim).child(text.toUpperCase());
     const field = (k, v) => v_flex().pb(14).child(label(k)).child(typeof v === "string" ? div().text_size(12.5).child(v) : v);
@@ -415,6 +418,7 @@ export function installGithub(P) {
     const side = v_flex().w(250).flex_none().p(18).border_l(1).border_color(t.border).bg(t.surface)
       .child(field("Status", h_flex().gap(6).items_center().when(!!openState(pr) && !pr.isDraft, el => el.child(chip(openState(pr)))).child(h_flex().gap(6).items_center().px(10).py(4).rounded(6).bg(t.raised)
         .child(div().w(8).h(8).rounded(4).bg(st.color)).child(div().text_size(12).font_semibold().child(st.label)))))
+      .when(pr.state === "OPEN" || !!this.mergeDone(), el => el.child(field("Merge", this.mergePanel(pr))))
       .child(field("Author", person(pr.author?.login)))
       .child(field("Branch", v_flex().gap(2).child(div().text_size(12).child(pr.headRefName)).child(div().text_size(11).text_color(t.dim).child(`into ${pr.baseRefName}`))))
       .child(field("Changes", h_flex().gap(8).text_size(12.5)
@@ -445,6 +449,110 @@ export function installGithub(P) {
       .child(div().pt(18).text_size(11.5).text_color(t.dim).child(`${pr.comments?.totalCount ?? 0} comments on GitHub`));
     return v_flex().size_full().bg(t.popover).text_color(t.foreground).child(head).child(this.linkBar())
       .child(h_flex().flex_1().min_h(0).items_stretch().child(main).child(side));
+  };
+
+  // ---- merging, from the PR dialog's Merge button ----
+  // The panel's state belongs to one PR: switching PRs in the link bar starts it over.
+  P.mergeKey = function () { return `${this.prRef?.repo}#${this.prRef?.number}`; };
+  P.mergeState = function () {
+    const key = this.mergeKey();
+    if (this.mergeUi?.key !== key) {
+      let last; try { last = localStorage.getItem("gh.merge.method"); } catch {}
+      this.mergeUi = { key, open: false, method: null, last, del: null, auto: false, confirm: false, busy: false, error: null, done: null };
+    }
+    return this.mergeUi;
+  };
+  P.toggleMerge = function (cx) {
+    const m = this.mergeState();
+    m.open = !m.open; m.confirm = false; m.error = null;
+    cx.notify();
+  };
+
+  P.mergeDone = function () { return this.mergeUi?.key === this.mergeKey() ? this.mergeUi.done : null; };
+  // The Merge section of the PR's info column: what blocks it, then a button that opens the options and the confirm step.
+  P.mergePanel = function (pr) {
+    const m = this.mergeState(), t = theme();
+    const repo = pr.repoMerge || {}, info = mergeInfo(pr, repo);
+    const col = v_flex().gap(8);
+    const dot = c => div().w(8).h(8).mt(4).flex_none().rounded(4).bg(c);
+    const row = (c, text) => h_flex().gap(8).items_start().child(dot(c)).child(div().flex_1().min_w(0).text_size(12).child(text));
+    const btn = (id, label, on, primary, enabled = true) => div().id(id).px(10).py(6).rounded(7).text_size(12).font_semibold().text_center()
+      .when(enabled && primary, el => el.bg(t.solid).text_color(t.solid_foreground))
+      .when(enabled && !primary, el => el.border(1).border_color(t.input).text_color(t.foreground))
+      .when(enabled, el => el.hover(s => s.opacity(0.85)).on_click((_e, cx) => on(cx)))
+      .when(!enabled, el => el.border(1).border_color(t.border).text_color(t.dim))
+      .child(label);
+    const check = (id, on, text, flip, note) => h_flex().id(id).gap(8).items_start().on_click((_e, cx) => { flip(); m.confirm = false; cx.notify(); })
+      .child(div().w(15).h(15).mt(1).flex_none().rounded(4).border(1).border_color(on ? t.accent : t.input).when(on, el => el.bg(t.accent))
+        .flex().items_center().justify_center().text_size(10).text_color(t.solid_foreground).child(on ? "✓" : ""))
+      .child(v_flex().flex_1().min_w(0).child(div().text_size(12).child(text))
+        .when(!!note, el => el.child(div().text_size(10.5).text_color(t.dim).child(note))));
+
+    if (m.done) col.child(row(GREEN, m.done));
+    if (!info.open) return m.done ? col : col.child(div().text_size(12).text_color(t.dim).child(info.reason));
+    if (!m.method || !info.methods.some(x => x.id === m.method)) m.method = pickMethod(repo, m.last);
+    if (m.del === null) m.del = !!repo.deleteBranchOnMerge;
+    if (!info.canAuto) m.auto = false;
+
+    // What blocks it, or that it's ready.
+    col.children(info.blockers.map(b => row(RED, b.text)))
+      .children(info.warnings.map(w => row(YELLOW, `${w.text} (not required)`)))
+      .when(info.autoOn, el => el.child(row(PURPLE, `Auto-merge is on (${String(pr.autoMergeRequest.mergeMethod || "").toLowerCase()})`)))
+      .when(!info.blockers.length && !info.autoOn, el => el.child(row(GREEN, `Ready to merge into ${pr.baseRefName}`)));
+    if (m.error) col.child(div().text_size(11.5).text_color(t.blocked).child(m.error));
+
+    if (info.autoOn) return col.child(btn("mm-noauto", m.busy ? "Turning off…" : "Turn off auto-merge", cx => this.runMerge(pr, { disableAuto: true }, cx), false, !m.busy));
+    if (!m.open) {
+      const can = info.canMerge || info.canAuto;
+      return col.child(btn("mm-open", info.canMerge ? "Merge ▾" : info.canAuto ? "Merge options ▾" : `Can't merge: ${info.reason}`, cx => this.toggleMerge(cx), info.canMerge, can));
+    }
+    if (info.methods.length) {
+      col.child(h_flex().gap(2).flex_wrap().children(info.methods.map(x => this.tab(`mm-${x.id}`, x.short, cx => {
+        m.method = x.id; m.confirm = false; m.last = x.id; try { localStorage.setItem("gh.merge.method", x.id); } catch {} cx.notify();
+      }, m.method === x.id))));
+      if (m.auto) col.child(check("mm-del", false, "Delete branch", () => {}, repo.deleteBranchOnMerge ? "the repo deletes it after an auto-merge" : "the repo keeps it after an auto-merge"));
+      else col.child(check("mm-del", m.del, "Delete branch", () => { m.del = !m.del; }, `${pr.headRefName}, on GitHub`));
+      if (info.canAuto) col.child(check("mm-auto", m.auto, "Auto-merge when checks pass", () => { m.auto = !m.auto; }, "waits for what's listed above"));
+    }
+    if (m.confirm) {
+      return col.child(div().text_size(12).font_semibold().child(confirmText(pr, this.prRef.repo, m.method, m.auto)))
+        .child(h_flex().gap(6)
+          .child(btn("mm-cancel", "Cancel", cx => { m.confirm = false; cx.notify(); }, false, !m.busy))
+          .child(div().flex_1().child(btn("mm-go", m.busy ? "Working…" : m.auto ? "Turn on auto-merge" : method(m.method).label, cx => this.runMerge(pr, m, cx), true, !m.busy))));
+    }
+    const can = info.canMerge || (m.auto && info.canAuto);
+    const label = m.auto ? "Turn on auto-merge…" : info.canMerge ? `${method(m.method)?.label || "Merge"}…` : `Can't merge: ${info.reason}`;
+    return col.child(h_flex().gap(6)
+      .child(btn("mm-close", "Cancel", cx => this.toggleMerge(cx), false))
+      .child(div().flex_1().child(btn("mm-ask", label, cx => { m.confirm = true; m.error = null; cx.notify(); }, true, can))));
+  };
+
+  // Runs gh pr merge once, never again after a timeout: a merge that timed out may still have gone through.
+  P.runMerge = function (pr, opts, cx) {
+    const m = this.mergeState(), key = m.key, repo = this.prRef.repo;
+    if (m.busy) return;
+    const args = opts.disableAuto ? ["pr", "merge", String(pr.number), "--repo", repo, "--disable-auto"]
+      : mergeArgs({ repo, number: pr.number, method: opts.method, deleteBranch: opts.del, auto: opts.auto, head: pr.headRefOid });
+    m.busy = true; m.error = null; cx.notify();
+    cx.spawn(async cx => {
+      let r;
+      // Run outside any checkout, so gh only touches GitHub, never a local branch.
+      try { r = await exec("gh", args, { timeout: 60000, cwd: home() }); }
+      catch (e) { r = { code: -1, stderr: String(e?.message || e) }; }
+      if (this.mergeUi?.key !== key) return;
+      m.busy = false; m.confirm = false;
+      if (r.code === 0) {
+        m.done = opts.disableAuto ? "Auto-merge turned off." : opts.auto ? "Auto-merge turned on: GitHub merges it when it can."
+          : `Merged with ${method(opts.method).short.toLowerCase()}${opts.del ? ", branch deleted" : ""}.`;
+        m.open = false;
+      } else {
+        const text = (r.stderr || r.stdout || "").trim();
+        m.error = /timed? ?out/i.test(text) || r.code === -1 && !text
+          ? "gh didn't answer in time. It may still have merged; the PR below is refreshed, so check it before trying again."
+          : `gh: ${text || `failed (exit ${r.code})`}`;
+      }
+      this.loadPR(cx);
+    });
   };
 
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
