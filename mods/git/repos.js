@@ -42,3 +42,18 @@ export function matches(watched, query) {
   const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   return (watched ?? []).filter((n) => words.every((w) => n.toLowerCase().includes(w)));
 }
+
+// The graph's search: a commit matches when every word of the query is in its subject, author,
+// id (from the start) or one of its branch and tag names. Case is ignored.
+export function commitMatches(c, names, query) {
+  const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = `${c.subject ?? ""}\n${c.author ?? ""}\n${(names ?? []).join("\n")}`.toLowerCase(), sha = String(c.sha ?? "").toLowerCase();
+  return words.every((w) => hay.includes(w) || (w.length >= 4 && sha.startsWith(w)));
+}
+
+// Refs' search: a name matches when it has every word.
+export function nameMatches(name, query) {
+  const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean), n = String(name ?? "").toLowerCase();
+  return words.every((w) => n.includes(w));
+}

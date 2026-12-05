@@ -22,7 +22,7 @@ import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, layout, checking, window as app, shared, setShared, home } from "herdr";
 import * as fs from "fs/promises";
-import { clones, locate, matches } from "./repos.js";
+import { clones, locate, matches, commitMatches, nameMatches } from "./repos.js";
 import * as P from "./parse.js";
 import { perform, pushTarget } from "./ops.js";
 import { layout as lanes, TOP, MID } from "./lanes.js";
@@ -80,6 +80,8 @@ function visible() {
   return walk(layout(), true) !== false;
 }
 
+// The header block: title row 42, repo picker 38, search 34, branch row 30.
+const HEAD_PX = 144;
 const short = (sha) => (sha ?? "").slice(0, 7);
 const base = (path) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* checks have no storage */ } };
@@ -123,6 +125,10 @@ export default class Git extends View {
     this.clonesAt = null;    // name (lowercased) → local path, once looked for
     this.query = InputState.new({ placeholder: "Search watched repos…" });
     this.query.on("change", (_e, cx) => cx.notify());
+    // Search Graph and Refs: one box, it filters whichever is shown.
+    this.find = InputState.new({ placeholder: "Search commits, authors, branches, tags…" });
+    this.find.on("change", (_e, cx) => { this.q = this.find.value().trim(); cx.notify(); });
+    this.q = "";
     if (checking()) return;
     cx.timer.every(TICK, (cx) => this.tick(cx));
     cx.spawn(async (cx) => {
@@ -505,12 +511,16 @@ export default class Git extends View {
     return el;
   }
 
-  graphRow(c, row, t, wide) {
+  graphRow(c, row, t, wide, flat = false) {
     const work = c.sha === WORK, pills = this.pills.get(c.sha) ?? [];
     const selected = work ? this.sel.kind === "work" : this.sel.kind === "commit" && this.sel.sha === c.sha;
     const el = h_flex().w(wide > 0 ? wide : "auto").max_w_full().min_w(0).overflow_hidden().h(ROW).flex_none().pr(10).gap(6).items_center()
       .when(selected, (e) => e.bg(t.selected))
-      .child(this.cell(row, c, t));
+      .child(flat
+        ? h_flex().w(80).flex_none().pl(12).gap(6).items_center()
+          .child(div().w(7).h(7).flex_none().rounded(4).bg(this.color(t, row?.color ?? 0)))
+          .child(div().text_size(10.5).text_color(t.dim).child(short(c.sha)))
+        : this.cell(row, c, t));
     if (work) {
       const n = this.status.staged.length + this.status.unstaged.length;
       return el.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(n ? `Uncommitted changes (${n})` : "No uncommitted changes"));
@@ -524,7 +534,15 @@ export default class Git extends View {
   }
 
   graph(t) {
-    const commits = this.commits, rows = this.rows, n = commits.length, root = this.root;
+    let commits = this.commits, rows = this.rows, root = this.root;
+    // Searching: only the commits that match, without lanes (they wouldn't join up).
+    const flat = Boolean(this.q);
+    if (flat) {
+      const keep = [];
+      commits.forEach((c, i) => { if (c.sha !== WORK && commitMatches(c, (this.pills.get(c.sha) ?? []).map((p) => p.name), this.q)) keep.push(i); });
+      commits = keep.map((i) => this.commits[i]); rows = keep.map((i) => this.rows[i]);
+    }
+    const n = commits.length;
     if (!root) return div().flex_1().min_h(0).p(14).text_color(t.dim).child(this.error ?? "Reading the repository…");
     const zoom = Number(settings()?.zoom) || 1;
     const wide = this.scroll.viewport_size?.().width || (this.size.width ?? 0) / zoom;
@@ -532,7 +550,7 @@ export default class Git extends View {
       .child(div().flex_1().min_h(0).relative()
         .child(v_virtual_list("git-graph", n, ROW, (i) => commits[i].sha, (range) => {
           const out = [];
-          for (let i = range.start; i < Math.min(n, range.end); i++) out.push(this.graphRow(commits[i], rows[i], t, wide));
+          for (let i = range.start; i < Math.min(n, range.end); i++) out.push(this.graphRow(commits[i], rows[i], t, wide, flat));
           return out;
         }).track_scroll(this.scroll).size_full()
           .on_item_click((sha, cx) => {
@@ -542,7 +560,9 @@ export default class Git extends View {
             if (twice && sha !== WORK) return this.jump(sha, cx);
             this.pick(sha === WORK ? { kind: "work" } : { kind: "commit", sha }, cx);
           }))
-        .child(Scrollbar.vertical("git-graph").viewport_from_layout().absolute().inset_0()))
+        .child(Scrollbar.vertical("git-graph").viewport_from_layout().absolute().inset_0())
+        .when(flat && !n, (e) => e.child(div().absolute().top(0).left(0).right(0).p(14).text_color(t.dim)
+          .child(this.more ? `No match in the ${this.commits.length - 1} commits loaded` : "No commit matches"))))
       .when(this.more, (el) => el.child(h_flex().id("git-more").flex_none().h(24).px(12).items_center().border_t(1).border_color(t.border)
         .text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.loadMore(cx))
         .child(`${n - 1} commits shown · Load ${PAGE} more`)));
@@ -578,7 +598,9 @@ export default class Git extends View {
 
   refsView(t) {
     if (!this.root) return div().flex_1().min_h(0).p(14).text_color(t.dim).child(this.error ?? "Reading the repository…");
-    const { heads, remotes, tags } = this.refs, branch = this.status.branch;
+    const q = this.q, has = (name) => nameMatches(name, q);
+    const heads = this.refs.heads.filter((h) => has(h.name)), remotes = this.refs.remotes.filter((r) => has(r.name));
+    const tags = this.refs.tags.filter((g) => has(g.name)), branch = this.status.branch;
     const selectSha = (sha) => (cx) => this.index.has(sha) ? this.pick({ kind: "commit", sha }, cx) : null;
     const isSel = (sha) => this.sel.kind === "commit" && this.sel.sha === sha;
     const count = (h) => [
@@ -607,8 +629,9 @@ export default class Git extends View {
       list.children([...tags].sort((a, b) => b.time - a.time).map((g) => this.refRow(t, `ref-t-${g.name}`, "tag", g.name,
         [div().w(26).flex().justify_end().text_size(10.5).text_color(t.dim).child(P.ago(g.time))], { selected: isSel(g.sha), click: selectSha(g.sha) })));
     }
-    list.child(this.heading(t, "Stashes", this.stashes.length));
-    list.children(this.stashes.map((s) => {
+    const stashes = this.stashes.filter((s) => has(s.subject));
+    list.child(this.heading(t, "Stashes", stashes.length));
+    list.children(stashes.map((s) => {
       const exp = this.expect([[s.ref, s.sha]]);
       const sure = this.confirm?.kind === "drop" && this.confirm.ref === s.ref && this.confirm.sha === s.sha;
       return this.refRow(t, `ref-s-${s.sha}`, "stash", s.subject.replace(/^On [^:]+: /, ""), sure
@@ -764,6 +787,12 @@ export default class Git extends View {
             .child(this.pick?.name ?? (this.root ? base(this.root) : "Choose a repo")))
           .when(!this.pick && Boolean(this.root), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child("focused terminal")))
           .child(svg(ICON("chevron-down")).size(12).flex_none().text_color(t.dim))))
+      .child(h_flex().px(10).pt(4).pb(2).flex_none().child(
+        h_flex().flex_1().h(28).px(8).gap(6).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
+          .child(Input.new(this.find).flex_1().h_full().text_size(12).text_color(t.foreground))
+          .when(Boolean(this.q), (e) => e.child(div().id("git-find-clear").w(20).h(20).flex_none().flex().items_center().justify_center()
+            .rounded(10).text_size(12).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { this.find.set_value(""); this.q = ""; cx.notify(); }).child("✕")))))
       .child(h_flex().h(30).px(12).gap(6).items_center()
         .child(svg(ICON("branch")).size(12).flex_none().text_color(t.dim))
         .child(div().flex_shrink(1).min_w(0).truncate().text_size(12).text_color(t.foreground).child(branch))
@@ -776,7 +805,7 @@ export default class Git extends View {
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
     if (!checking() && JSON.stringify(this.loc()) !== this.at?.key && this.shows()) this.refresh(cx);
     const height = (this.size.height || 600) / zoom;
-    const lowerPx = Math.max(LEAST, Math.min(height - 38 - 30 - LEAST, height * this.split));
+    const lowerPx = Math.max(LEAST, Math.min(height - HEAD_PX - LEAST, height * this.split));
     return v_flex().id("git-root").relative().size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .bg(t.chrome).border_l(1).border_color(t.border)
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })

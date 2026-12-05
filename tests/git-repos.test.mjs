@@ -35,3 +35,22 @@ test("matches filters by every word", () => {
   assert.deepEqual(matches(w, "acme tool"), ["acme/tool"]);
   assert.deepEqual(matches(w, ""), w);
 });
+
+import { commitMatches, nameMatches } from "../mods/git/repos.js";
+
+test("commitMatches looks at subject, author, names and the id's start", () => {
+  const c = { sha: "abc1234def", subject: "Fix the login page", author: "Sam Doe" };
+  assert.ok(commitMatches(c, [], ""));
+  assert.ok(commitMatches(c, [], "login fix"));
+  assert.ok(commitMatches(c, [], "sam"));
+  assert.ok(commitMatches(c, ["origin/release"], "release"));
+  assert.ok(commitMatches(c, [], "abc1"));
+  assert.ok(!commitMatches(c, [], "1234"));
+  assert.ok(!commitMatches(c, [], "login signup"));
+});
+
+test("nameMatches needs every word", () => {
+  assert.ok(nameMatches("feature/login-page", "login feat"));
+  assert.ok(!nameMatches("feature/login-page", "signup"));
+  assert.ok(nameMatches("x", ""));
+});
