@@ -158,7 +158,7 @@ export default class Git extends View {
       const roots = [...new Set([fix(shared("github.root") || "~/.dev"), ...["Repos", "repos", "src", "code", "dev", "Projects", "projects"].map((d) => `${h}/${d}`),
         ...spaces().filter((s) => !s.machine).map((s) => s.folder).filter((f) => f && f !== h)])];
       const list = (p) => fs.readdir(p, { withFileTypes: true }).then((es) => es.map((e) => ({ name: e.name, dir: e.isDirectory() }))).catch(() => []);
-      const found = await clones(roots, list);
+      const found = await clones(roots, list, 2, 600, (p) => (fs.realpath ? fs.realpath(p) : Promise.resolve(/^\/Users\/|\\/.test(h) ? p.toLowerCase() : p)));
       this.clonesAt = await locate(found, (p) => exec("git", ["-C", p, "remote", "get-url", "origin"]).then((r) => (r.code === 0 ? r.stdout : "")));
       cx.notify();
     });

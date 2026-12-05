@@ -54,3 +54,10 @@ test("nameMatches needs every word", () => {
   assert.ok(!nameMatches("feature/login-page", "signup"));
   assert.ok(nameMatches("x", ""));
 });
+
+test("clones lists a folder reached two ways once", async () => {
+  const tree = { "/h/Repos": [{ name: "a", dir: true }], "/h/repos": [{ name: "a", dir: true }], "/h/Repos/a": [{ name: ".git", dir: true }], "/h/repos/a": [{ name: ".git", dir: true }] };
+  const real = async (p) => p.replace("/h/repos", "/h/Repos");
+  const found = await clones(["/h/Repos", "/h/repos", "/h/Repos/a"], async (p) => tree[p] ?? [], 2, 600, real);
+  assert.deepEqual(found, ["/h/Repos/a"]);
+});

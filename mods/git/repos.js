@@ -10,11 +10,15 @@ export function ghName(url) {
 
 // Folders that hold a git clone (a .git folder, not a worktree's .git file), at most `depth`
 // levels under each root. list(path) resolves with [{ name, dir }] or [] when it can't read.
-export async function clones(roots, list, depth = 2, cap = 600) {
+// real(path) resolves with the folder's canonical path, so one folder reached two ways (~/Repos
+// and ~/repos on a case-insensitive disk, a link, a space folder inside a root) is listed once.
+export async function clones(roots, list, depth = 2, cap = 600, real = async (p) => p) {
   const found = [], seen = new Set();
   const walk = async (path, left) => {
-    if (found.length >= cap || seen.has(path)) return;
-    seen.add(path);
+    if (found.length >= cap) return;
+    const key = await real(path).catch(() => path);
+    if (seen.has(key)) return;
+    seen.add(key);
     const entries = await list(path);
     if (entries.some((e) => e.name === ".git" && e.dir)) { found.push(path); return; }
     if (left <= 0) return;
