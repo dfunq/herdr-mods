@@ -69,7 +69,6 @@ if "sysmon" not in ids:
 d.setdefault("options", {})["system_monitor"] = {"kind": "switch", "label": "System monitor",
     "description": "CPU, memory and GPU use at the bottom of the sidebar.", "default": True,
     "set": {"off": {"sysmon": {"hidden": True}}}}
-# 0.8.1 renames that switch and adds a Top | Bottom position: run layouts/add-sysmon-top.py from a checkout to add both.
 json.dump(d, open(p, "w"), indent=2)
 PY
 ```
@@ -107,23 +106,18 @@ PY
 ```
 With the switch in the layout, the side panel's ⤢ button shows the board there instead of opening a tab. A board tab opened before stays until you close it. The board polls Jira only while it is the one shown.
 
-## Upgrading to 0.9.0: the git panel
-0.9.0 adds the **git** mod and points `herdr-work`'s `changes` block at it, so the tab bar's **Changes** button opens the git panel instead of herdr's own Changes. The installer copies the mod but never replaces a layout you already have, so point yours at it (herdr-app picks up the change at once; put `"changes"` back to undo):
+## Upgrading to 0.8.1: System Monitor and Usage, top or bottom
+0.8.1 renames the sidebar monitor's switch to **System Monitor and Usage** and adds a **Top | Bottom** position (Top pins it above the spaces), both in Settings › Look. An existing `herdr-work` layout needs the second slot and the new options. Back it up, then from a checkout:
 ```bash
-python3 - <<'PY'
-import json, os
-p = os.path.expanduser("~/.config/herdr-app/layouts/herdr-work.json")
-d = json.load(open(p))
-def find(n, i):
-    if n.get("id") == i: return n
-    for c in n.get("children", []):
-        f = find(c, i)
-        if f: return f
-find(d, "changes")["content"] = {"mod": "git"}
-json.dump(d, open(p, "w"), indent=2)
-open(p, "a").write("\n")
-PY
+python3 layouts/add-sysmon-top.py ~/.config/herdr-app/layouts/herdr-work.json
 ```
+
+## Upgrading to 0.9.0: the git panel
+0.9.0 adds the **git** mod. It opens from a **Git** button in the work panel's toolbar, beside Jira and GitHub, in its own `side-git` block left of the toolbar, and replaces the right panel's old Changes block. An existing `herdr-work` layout needs that block. Back it up, then from a checkout:
+```bash
+python3 layouts/add-git-side.py ~/.config/herdr-app/layouts/herdr-work.json
+```
+Turn the panel off under the work panel's Settings › Integrations.
 
 Logs are never committed (see `.gitignore`).
 
