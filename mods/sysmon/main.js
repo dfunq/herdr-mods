@@ -184,10 +184,10 @@ export default class SysMon extends View {
         .child(tab("system", "system", "System"))
         .child(div().w(1).h_full().bg(t.border))
         .child(tab("claude", "usage", "Usage")))
-      .child(div().id("fold").absolute().right(0).top(0).w(18).h(18).flex().items_center().justify_center().rounded(4)
-        .cursor_pointer().text_size(10).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .child(div().id("fold").absolute().right(-4).top(-1).w(20).h(20).flex().items_center().justify_center().rounded(5)
+        .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.fold(!this.folded, cx))
-        .child(this.folded ? "▴" : "▾"));
+        .child(svg(`mods/sysmon/icons/chevron-${this.folded ? "up" : "down"}.svg`).w(15).h(15).text_color(t.muted)));
   }
 
   usageRow(id, label, w) {
