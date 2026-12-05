@@ -68,9 +68,9 @@ function toolPane(tool) {
 }
 // A new tool pane takes the width the last one had (shared "work.pane.width", which tool panes keep up to date).
 // It splits the tab's last terminal, so a second tool doesn't halve the first; the pane names itself (paneSize).
-function openToolPane(tool) {
+function openToolPane(tool, anchor) {
   const tab = focused()?.tab, mine = panes().filter(p => p.tab === tab);
-  const at = mine.filter(p => p.terminal).pop() || mine[mine.length - 1];
+  const at = (anchor && mine.find(p => p.pane === anchor)) || mine.filter(p => p.terminal).pop() || mine[mine.length - 1];
   // One open at a time per tool and tab, whichever copy of this mod got the click or command.
   const last = shared("work.pane.opening");
   if (!at || (last?.tool === tool && last?.tab === tab && Date.now() - last.at < 2000)) return;
@@ -626,23 +626,38 @@ export default class Jira extends View {
   // The tool panes open in the tab shown, kept as you look at it; when another tab is shown, they close in the
   // last one and open in this one (one that's there already is kept).
   follow() {
-    if (!toolsFollow()) { this.followTab = null; return; }
+    if (!toolsFollow()) { this.followTab = null; this.walk = null; return; }
     // A new pane takes the keyboard: once it has sized and named itself, the pane you switched to gets it back.
     if (this.refocus && Date.now() >= this.refocus.at) { run("pane.focus", { pane: this.refocus.pane }); this.refocus = null; }
     const tab = focused()?.tab;
     if (!tab) return;
+    const here = () => panes().find(p => p.tab === tab && p.focused)?.pane;
+    // Finding the tab's right edge: a step right each tick until focus stops moving, then the panes open there, the
+    // full height of that column, at the width they had.
+    if (this.walk) {
+      if (this.walk.tab !== tab) this.walk = null;
+      else {
+        const cur = here();
+        if (cur && cur !== this.walk.last && this.walk.n < 8) { this.walk.last = cur; this.walk.n++; run("pane.go", { direction: "right" }); return; }
+        const { tools, home } = this.walk;
+        this.walk = null;
+        for (const tool of tools) if (!toolPane(tool)) openToolPane(tool, cur);
+        if (home) this.refocus = { pane: home, at: Date.now() + 900 };
+        return;
+      }
+    }
     if (tab === this.followTab) { this.followOpen = ["git", "jira", "github"].filter(t => toolPane(t)); return; }
     const from = this.followTab, carry = this.followOpen || [];
     this.followTab = tab;
     if (!from || !carry.length) return;
-    const here = panes().find(p => p.tab === tab && p.focused);
-    let made = false;
     for (const tool of carry) {
       const old = panes().find(p => p.tab === from && (tool === "git" ? p.mod === "git" : p.mod === "work" && p.name === PANE_NAMES[tool]));
       if (old) run("pane.close", { pane: old.pane });
-      if (!toolPane(tool)) { openToolPane(tool); made = true; }
     }
-    if (made && here) this.refocus = { pane: here.pane, at: Date.now() + 900 };
+    const tools = carry.filter(t => !toolPane(t));
+    if (!tools.length) return;
+    const home = here();
+    this.walk = { tab, tools, home, last: null, n: 0 };
   }
 
   collapsed() { return !this.boardTab && !this.paneTool && (this.size?.width ?? 999) < 90; }
@@ -659,7 +674,8 @@ export default class Jira extends View {
       // Just made, it has the keyboard. Its name is how the toolbar finds it again.
       const me = panes().find(x => x.focused && x.mod === "work");
       if (!done && me && !me.name) run("pane.rename", { pane: me.pane, name: PANE_NAMES[this.paneTool] });
-      if (!done && me && w - p.dock.width > 40) { run("pane.resize", { direction: "right", pane: me.pane, px: Math.round(w - p.dock.width) }); return; }
+      // Docked on the right: its left border moves right to narrow it, left to widen it, to the width asked for.
+      if (!done && me && Math.abs(w - p.dock.width) > 4) { const d = w - p.dock.width; run("pane.resize", { direction: d > 0 ? "right" : "left", pane: me.pane, px: Math.round(Math.abs(d)) }); return; }
     }
     this.widthTimer?.cancel();
     this.widthTimer = cx.timer.after(600, () => { if (Math.abs((Number(shared("work.pane.width")) || 0) - w) > 4) setShared("work.pane.width", Math.round(w)); });
