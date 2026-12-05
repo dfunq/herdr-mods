@@ -686,28 +686,41 @@ export default class Jira extends View {
   gitSide() { return findNode(layout(), "side-git"); }
   gitOpen() { const n = this.gitSide(); return !!n && !n.hidden; }
 
+  // One width for every tool: the git block plus this toolbar opens as wide as the Jira and
+  // GitHub panel ("jira.width"), and a drag of either is kept for the others.
   setTool(tool) {
-    const wasGit = this.tool === "git";
+    const wasGit = this.gitOpen();
     this.tool = tool;
     try { localStorage.setItem("jira.tool", tool); } catch {}
     if (tool === "git") {
       if (!this.collapsed()) this.toggle();
+      let w = 340;
+      try { w = Number(localStorage.getItem("jira.width")) || 340; } catch {}
+      run("layout.resize", { id: "side-git", px: Math.max(300, w - STRIP) });
       run("layout.show", { id: "side-git" });
       return;
     }
-    if (wasGit || this.gitOpen()) run("layout.hide", { id: "side-git" });
+    if (wasGit) this.hideGit();
     if (this.collapsed()) this.toggle();
+  }
+
+  hideGit() {
+    const px = this.gitSide()?.size?.px;
+    if (px) try { localStorage.setItem("jira.width", String(Math.round(px + STRIP))); } catch {}
+    run("layout.hide", { id: "side-git" });
   }
 
   // Right-edge toolbar: each icon opens its tool; clicking the open tool's icon collapses to the toolbar.
   toolbar() {
     const t = theme(), open = !this.collapsed();
+    // Git turned off in Settings while its panel shows: close it.
+    if (!enabled("git") && this.gitOpen() && !checking()) this.hideGit();
     const btn = (id, tool, icon, count, bad, loading) => {
       const active = tool === "git" ? this.gitOpen() : open && this.tool === tool;
       return v_flex().id(id).w(36).py(6).gap(3).items_center().rounded(8)
         .when(active, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
-          if (active && tool === "git") run("layout.hide", { id: "side-git" });
+          if (active && tool === "git") this.hideGit();
           else if (active) this.toggle();
           else this.setTool(tool);
           cx.notify();
@@ -720,7 +733,7 @@ export default class Jira extends View {
       .when(enabled("jira"), el => el.child(btn("tb-jira", "jira", image("mods/work/icons/jira.svg").w(18).h(18), this.issues.length + (this.more ? "+" : ""), !!this.error, this.loading)))
       .when(enabled("github"), el => el.child(btn("tb-github", "github", svg(GH_ICON).w(18).h(18).text_color(t.foreground), (this.prs || []).length + (this.ghKind !== "issue" && (this.ghTotal || 0) > (this.prs || []).length ? "+" : ""), !!this.ghError && this.ghError !== "no-repos", this.ghLoading)))
       // The git panel's count is its changed files (the git mod publishes shared "git.changes").
-      .when(!!this.gitSide(), el => el.child(btn("tb-git", "git", svg("mods/work/icons/git.svg").w(18).h(18).text_color(t.foreground),
+      .when(!!this.gitSide() && enabled("git"), el => el.child(btn("tb-git", "git", svg("mods/work/icons/git.svg").w(18).h(18).text_color(t.foreground),
         shared("git.changes") ?? 0, false, false)))
       .child(div().flex_1())
       .child(this.icon("tb-refresh", "↻", cx => { this.load(cx); this.ghLoad(cx); }, { size: 16 }))
