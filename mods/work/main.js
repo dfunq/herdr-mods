@@ -867,24 +867,25 @@ export default class Jira extends View {
     const chosen = all.filter(g => on.has(g.name)), none = !chosen.length;
     const summary = none ? "Status" : chosen.length === 1 ? chosen[0].name : `${chosen.length} statuses`;
     const bar = (inline ? h_flex().flex_none().gap(6).items_center() : h_flex().gap(6).px(10).pb(6).items_center())
-      .child(h_flex().id("f-all").px(10).h(26).items_center().rounded(6).border(1).text_size(11.5)
+      // All · N is the first thing to go when the panel is too narrow for it.
+      .when(inline || (this.size?.width ?? 999) >= 380, el => el.child(h_flex().id("f-all").flex_none().px(10).h(26).items_center().rounded(6).border(1).text_size(11.5)
         .border_color(none ? t.accent : t.border).when(none, el => el.bg(t.selected))
         .text_color(none ? t.foreground : t.muted).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { try { localStorage.setItem("jira.statuses", "[]"); } catch {} this.menu = false; cx.notify(); })
-        .child(`All · ${this.issues.length}${this.more ? "+" : ""}`))
-      .child(h_flex().id("f-menu").w(180).flex_none().min_w(0).px(10).h(26).gap(6).items_center().rounded(6).border(1).text_size(11.5)
+        .child(`All · ${this.issues.length}${this.more ? "+" : ""}`)))
+      // The Status picker gives up width first as the panel narrows.
+      .child(h_flex().id("f-menu").when(inline, el => el.w(180).flex_none()).when(!inline, el => el.flex_1().max_w(180).min_w(64)).px(10).h(26).gap(6).items_center().rounded(6).border(1).text_size(11.5)
         .border_color(this.menu || !none ? t.accent : t.border).when(!none, el => el.bg(t.selected))
         .text_color(none ? t.muted : t.foreground).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.menu = !this.menu; this.gmenu = false; this.omenu = false; cx.notify(); })
         .children(chosen.slice(0, 4).map(g => div().w(7).h(7).flex_none().rounded(4).bg(this.statusColor(g.cat, g.name))))
         .child(div().flex_1().truncate().child(summary))
         .child(div().text_size(10).text_color(t.dim).child(this.menu ? "▴" : "▾")))
-      .child(this.orderButton())
-      .when(!this.board(), el => el.child(this.groupButton()))
-      .when(!this.boardTab, el => el.child(this.layoutSwitch()));
+      .child(this.groupButton())
+      .child(this.orderButton());
     const out = menu => inline ? { bar, menu } : menu ? v_flex().child(bar).child(menu) : bar;
     if (this.omenu) return out(this.orderMenu());
-    if (this.gmenu && !this.board()) return out(this.groupMenu());
+    if (this.gmenu) return out(this.groupMenu());
     if (!this.menu) return out(null);
     const item = g => {
       const sel = on.has(g.name);
@@ -1017,19 +1018,9 @@ export default class Jira extends View {
 
   // ---- the board: one column per status, cards dragged between columns run the Jira transition ----
   // List or Board, remembered in "jira.layout"; a tab opened as a board is always a board.
-  board() { return this.boardTab || this.once("layout", () => { try { return localStorage.getItem("jira.layout") === "board"; } catch { return false; } }); }
+  // The board is the full-size view behind the header's Terminal | Board switch; the side panel is always a list.
+  board() { return !!this.boardTab; }
   setBoard(on, cx) { try { localStorage.setItem("jira.layout", on ? "board" : "list"); } catch {} this.memo = {}; this.gmenu = false; cx.notify(); }
-
-  layoutSwitch() {
-    const t = theme(), on = this.board();
-    const seg = (id, label, active, pick) => div().id(id).px(8).h_full().flex().items_center().text_size(11.5)
-      .text_color(active ? t.foreground : t.muted).when(active, el => el.bg(t.selected))
-      .hover(s => s.bg(t.hover)).on_click((_e, cx) => pick(cx)).child(label);
-    return h_flex().flex_none().h(26).rounded(6).border(1).border_color(t.border).overflow_hidden()
-      .child(seg("lay-list", "List", !on, cx => this.setBoard(false, cx)))
-      .child(div().w(1).h_full().bg(t.border))
-      .child(seg("lay-board", "Board", on, cx => this.setBoard(true, cx)));
-  }
 
   // With the Terminal | Board switch in the layout, show the board there; else open it as a tab.
   openBoardTab() {
@@ -1043,7 +1034,7 @@ export default class Jira extends View {
     const dragged = d?.key === i.key && d.over !== d.from;
     return v_flex().id(`c-${i.key}`).p(8).gap(5).rounded(6).border(1).border_color(dragged ? t.accent : t.border).bg(t.surface)
       .when(dragged || !!moving, el => el.opacity(0.5)).hover(s => s.bg(t.hover))
-      .on_mouse_down("left", (_e, cx) => { if (!moving) { this.cardDrag = { key: i.key, from: col.name, over: col.name, fresh: true }; cx.notify(); } })
+      .on_mouse_down("left", (_e, cx) => { if (!moving && (col.mode || "status") === "status") { this.cardDrag = { key: i.key, from: col.name, over: col.name, fresh: true }; cx.notify(); } })
       .on_click(() => this.showDetail(i.key))
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(image(typeIcon(f.issuetype)).w(14).h(14).flex_none())
@@ -1099,7 +1090,7 @@ export default class Jira extends View {
   boardBody() {
     const t = theme();
     // The columns share the board's width equally, up to 560 each, at any zoom: it never scrolls sideways.
-    const cols = boardColumns(this.ordered(), this.picked());
+    const cols = this.groupBy() === "status" ? boardColumns(this.ordered(), this.picked()) : this.grouped();
     return v_flex().size_full()
       .when(!!this.boardError, el => el.child(h_flex().mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6)
         .bg("#F871681f").border(1).border_color("#F8716866")
@@ -1163,7 +1154,7 @@ export default class Jira extends View {
     // On the wide board the left menus end under the ? button: the row less its padding, the gap and the controls.
     const leftW = wide ? Math.max(300, W - 24 - (this.toolsW || 0)) : null;
     const at = this.at ? `${this.at.getHours()}:${String(this.at.getMinutes()).padStart(2, "0")}` : "";
-    return v_flex().relative().flex_1().min_w(0).h_full()
+    return v_flex().relative().flex_1().min_w(0).h_full().overflow_hidden()
       .child(h_flex().px(10).h(42).gap(4).items_center().border_b(1).border_color(t.border)
         .child(image("mods/work/icons/jira.svg").w(16).h(16).flex_none())
         .child(div().pl(2).font_semibold().text_size(13).child("Jira"))
