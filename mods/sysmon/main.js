@@ -1,11 +1,17 @@
 // System monitor: this computer's CPU %, memory used/total and GPU % (with GPU memory where the
 // platform reports it). One reader process every 2 seconds, none while the window is hidden.
+// A System | Claude switch on top swaps in the Claude account's usage against its limits
+// (5-hour and 7-day percent used, and when each resets), read once a minute while shown.
+// See usage.js for where that comes from. The choice is remembered.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, theme, checking, window } from "herdr";
+import { exec, theme, checking, window, home, readTextFile } from "herdr";
+import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCache, span } from "./usage.js";
 import { MAC_SCRIPT, parseMac, LINUX_SCRIPT, parseLinux, WIN_COUNTERS, NVIDIA_ARGS, parseTypeperf, parseNvidia, blank, gb } from "./read.js";
 
 const TICK = 2000;
+const USAGE_EVERY = 60000;     // the usage endpoint, while the Claude view is shown
+const USAGE_BACKOFF = 300000;  // after it failed (offline, rate-limited, signed out)
 
 export default class SysMon extends View {
   init(_props, cx) {
@@ -14,6 +20,10 @@ export default class SysMon extends View {
     this.n = 0;
     this.cpuTicks = null;
     this.winMem = null;
+    try { this.view = localStorage.getItem("sysmon.view") === "claude" ? "claude" : "system"; } catch { this.view = "system"; }
+    this.u = null;          // { five, week, at, live }
+    this.uNote = null;      // why the reading isn't live, if it isn't
+    this.uNext = 0;         // when to ask again
     if (checking()) return;
     cx.timer.every(TICK, (cx) => this.tick(cx));
     this.tick(cx);
@@ -22,11 +32,61 @@ export default class SysMon extends View {
   tick(cx) {
     // Hidden, minimized or covered: skip the read; the next tick after it shows again resumes.
     if (this.busy || window()?.visible === false) return;
+    if (this.view === "claude") {
+      // The countdowns move between reads, so redraw anyway.
+      if (Date.now() < this.uNext) { cx.notify(); return; }
+      this.busy = true;
+      cx.spawn(async (cx) => {
+        try { await this.readUsage(cx); } catch {} finally { this.busy = false; }
+        cx.notify();
+      });
+      return;
+    }
     this.busy = true;
     cx.spawn(async (cx) => {
       try { await this.read(); } catch {} finally { this.busy = false; }
       cx.notify();
     });
+  }
+
+  show(view, cx) {
+    if (this.view === view) return;
+    this.view = view;
+    try { localStorage.setItem("sysmon.view", view); } catch {}
+    this.uNext = 0;
+    cx.notify();
+    this.tick(cx);
+  }
+
+  // The login Claude Code keeps: the macOS keychain, else its credentials file. The token stays
+  // in this function's locals for one request.
+  async token() {
+    const now = Date.now();
+    if (window()?.platform === "macos") {
+      const r = await exec("/usr/bin/security", KEYCHAIN_ARGS, { timeout: 10000 }).catch(() => null);
+      const t = tokenFrom(r?.stdout, now);
+      if (t) return t;
+    }
+    return tokenFrom(await readTextFile(`${home()}/.claude/.credentials.json`).catch(() => null), now);
+  }
+
+  async readUsage(cx) {
+    this.uNext = Date.now() + USAGE_BACKOFF;
+    const tok = await this.token();
+    if (tok) {
+      try {
+        const res = await Promise.race([
+          fetch(USAGE_URL, { headers: { ...USAGE_HEADERS, Authorization: `Bearer ${tok}` } }),
+          cx.sleep(15000).then(() => { throw new Error("timeout"); }),
+        ]);
+        const u = res.ok ? parseUsage(await res.json(), Date.now()) : null;
+        if (u) { this.u = { ...u, live: true }; this.uNote = null; this.uNext = Date.now() + USAGE_EVERY; return; }
+        this.uNote = res.status === 429 ? "rate-limited" : res.status === 401 ? "sign in to Claude Code" : `error ${res.status}`;
+      } catch { this.uNote = "offline"; }
+    } else this.uNote = "sign in to Claude Code";
+    // Claude Code's own cache, if it's newer than what's shown.
+    const c = parseCache(await readTextFile(`${home()}/.claude.json`).catch(() => null) ?? "", Date.now());
+    if (c && (!this.u || (c.at ?? 0) > (this.u.at ?? 0))) this.u = { ...c, live: false };
   }
 
   async read() {
@@ -59,20 +119,51 @@ export default class SysMon extends View {
   row(id, label, pct, value) {
     const t = theme();
     const fill = pct == null ? null : pct >= 90 ? t.ansi1 : pct >= 70 ? t.ansi3 : t.accent;
-    return h_flex().id(id).gap(8).items_center().h(16)
+    return h_flex().id(id).gap(8).items_center().h(14)
       .child(div().w(30).flex_none().text_color(t.dim).child(label))
       .child(div().flex_1().h(4).rounded(2).bg(t.raised)
         .when(fill != null, el => el.child(div().h_full().w(`${Math.max(2, Math.round(pct))}%`).rounded(2).bg(fill))))
       .child(div().w(84).flex_none().text_right().text_color(pct == null ? t.dim : t.muted).truncate().child(value));
   }
 
+  // System | Claude, with a short note on the right (how old the Claude reading is, or why).
+  header() {
+    const t = theme();
+    const tab = (id, label) => div().id(`v-${id}`).cursor_pointer()
+      .text_color(this.view === id ? t.foreground : t.dim).hover(s => s.text_color(t.foreground))
+      .on_click((_e, cx) => this.show(id, cx)).child(label);
+    let note = "";
+    if (this.view === "claude") {
+      const age = this.u?.at == null ? null : Date.now() - this.u.at;
+      if (this.uNote && !this.u) note = this.uNote;
+      else if (this.uNote || (age != null && age > 3 * USAGE_EVERY)) note = `${age == null ? "" : span(age) + " ago"}${this.uNote ? ` · ${this.uNote}` : ""}`;
+    }
+    return h_flex().id("head").h(12).gap(6).items_center().text_size(10)
+      .child(tab("system", "System"))
+      .child(div().text_color(t.dim).child("|"))
+      .child(tab("claude", "Claude"))
+      .child(div().flex_1().text_right().text_color(t.dim).truncate().child(note));
+  }
+
+  usageRow(id, label, w) {
+    const now = Date.now();
+    if (!w) return this.row(id, label, null, this.u ? "n/a" : "…");
+    if (w.resetsAt != null && w.resetsAt <= now) return this.row(id, label, null, "reset");
+    const v = w.pct == null ? "n/a" : `${Math.round(w.pct)}%${w.resetsAt == null ? "" : ` · ${span(w.resetsAt - now)}`}`;
+    return this.row(id, label, w.pct, v);
+  }
+
   render() {
     const t = theme(), r = this.r;
+    const root = v_flex().id("root").size_full().justify_center().px(16).gap(2).text_size(11).text_color(t.foreground)
+      .child(this.header());
+    if (this.view === "claude")
+      return root.child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week));
     const pct = n => n == null ? "n/a" : `${Math.round(n)}%`;
     const mem = r.memTotal ? 100 * (r.memUsed ?? 0) / r.memTotal : null;
     const ram = r.memUsed != null && r.memTotal ? `${gb(r.memUsed)}/${gb(r.memTotal)} GB` : "n/a";
     const vram = r.vramUsed == null ? "" : r.vramTotal ? ` · ${gb(r.vramUsed)}/${gb(r.vramTotal)} GB` : ` · ${gb(r.vramUsed)} GB`;
-    return v_flex().id("root").size_full().justify_center().px(16).gap(4).text_size(11).text_color(t.foreground)
+    return root
       .child(this.row("cpu", "CPU", r.cpu, pct(r.cpu)))
       .child(this.row("ram", "RAM", mem, ram))
       .child(this.row("gpu", "GPU", r.gpu, r.gpu == null ? "n/a" : pct(r.gpu) + vram));
