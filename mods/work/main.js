@@ -1019,10 +1019,10 @@ export default class Jira extends View {
 
   boardBody() {
     const t = theme();
-    // The columns share the board's width (padding 10 a side, gaps of 8), between 220 and 360 each: narrower scrolls,
+    // The columns share the board's width (padding 10 a side, gaps of 8), between 220 and 560 each: narrower scrolls,
     // wider leaves room on the right.
     const cols = boardColumns(this.ordered(), this.picked()), n = Math.max(1, cols.length);
-    const colW = Math.min(360, Math.max(220, Math.floor(((this.size?.width ?? 1100) - 20 - 8 * (n - 1)) / n)));
+    const colW = Math.min(560, Math.max(220, Math.floor(((this.size?.width ?? 1100) - 20 - 8 * (n - 1)) / n)));
     return v_flex().size_full()
       .when(!!this.boardError, el => el.child(h_flex().mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6)
         .bg("#F871681f").border(1).border_color("#F8716866")
