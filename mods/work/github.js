@@ -331,7 +331,7 @@ export function installGithub(P) {
     const t = theme();
     const at = this.ghAt ? `${this.ghAt.getHours()}:${String(this.ghAt.getMinutes()).padStart(2, "0")}` : "";
     return v_flex().flex_1().min_w(0).h_full()
-      .child(h_flex().px(10).h(40).flex_none().gap(4).items_center().border_b(1).border_color(t.border)
+      .child(h_flex().px(10).h(42).flex_none().gap(4).items_center().border_b(1).border_color(t.border)
         .child(svg(GH_ICON).w(16).h(16).flex_none().text_color(t.foreground))
         .child(div().pl(2).font_semibold().text_size(13).child("GitHub"))
         .child(div().w(6))
