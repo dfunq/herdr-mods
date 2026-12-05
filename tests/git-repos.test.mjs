@@ -67,3 +67,15 @@ test("clones lists a Windows folder once whatever its slashes and case", async (
   const found = await clones(["C:\\Users\\x\\Repos", "C:/Users/x/repos", "c:\\Users\\x\\Repos\\a"], async (p) => tree[p] ?? tree[Object.keys(tree).find((k) => k.toLowerCase() === p.toLowerCase())] ?? []);
   assert.deepEqual(found, ["C:/Users/x/Repos/a"]);
 });
+
+test("clones skips a Syncthing mirror's clones", async () => {
+  const tree = { "/r": [{ name: "mine", dir: true }, { name: "pc", dir: true }], "/r/mine": [{ name: ".git", dir: true }],
+    "/r/pc": [{ name: ".stfolder", dir: true }, { name: "app", dir: true }], "/r/pc/app": [{ name: ".git", dir: true }] };
+  assert.deepEqual(await clones(["/r"], async (p) => tree[p] ?? []), ["/r/mine"]);
+});
+
+test("a space folder that is a Syncthing mirror inside a search folder is skipped too", async () => {
+  const tree = { "/r": [{ name: "pc", dir: true }], "/r/pc": [{ name: ".stfolder", dir: true }, { name: "app", dir: true }], "/r/pc/app": [{ name: ".git", dir: true }] };
+  assert.deepEqual(await clones(["/r", "/r/pc"], async (p) => tree[p] ?? []), []);
+  assert.deepEqual(await clones(["/r/pc"], async (p) => tree[p] ?? []), ["/r/pc/app"]);
+});
