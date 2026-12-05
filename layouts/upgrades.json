@@ -21,7 +21,8 @@
               }
             }
           }
-        }
+        },
+        "replace": true
       },
       {
         "name": "sysmon-top: option system_monitor_position",
