@@ -1045,7 +1045,7 @@ export default class Jira extends View {
     const t = theme();
     const at = this.at ? `${this.at.getHours()}:${String(this.at.getMinutes()).padStart(2, "0")}` : "";
     return v_flex().flex_1().min_w(0).h_full()
-      .child(h_flex().px(10).h(40).gap(4).items_center().border_b(1).border_color(t.border)
+      .child(h_flex().px(10).h(42).gap(4).items_center().border_b(1).border_color(t.border)
         .child(image("mods/work/icons/jira.svg").w(16).h(16).flex_none())
         .child(div().pl(2).font_semibold().text_size(13).child("Jira"))
         .child(div().w(6))

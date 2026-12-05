@@ -110,20 +110,20 @@
           "resizable": false,
           "children": [
             {
+              "id": "tabs",
+              "type": "block",
+              "content": {
+                "mod": "tabs"
+              }
+            },
+            {
               "id": "view-switch",
               "type": "block",
               "content": {
                 "mod": "view-switch"
               },
               "size": {
-                "px": 176
-              }
-            },
-            {
-              "id": "tabs",
-              "type": "block",
-              "content": {
-                "mod": "tabs"
+                "px": 180
               }
             }
           ]
