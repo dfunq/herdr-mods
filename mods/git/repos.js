@@ -22,11 +22,18 @@ export async function clones(roots, list, depth = 2, cap = 600, real = async (p)
     if (seen.has(win ? key.toLowerCase() : key)) return;
     seen.add(win ? key.toLowerCase() : key);
     const entries = await list(path);
+    // A Syncthing folder (.stfolder) mirrors another computer's files: its clones are that computer's to work in, and
+    // git here would race the sync. The folder a search starts from is still searched.
+    if ((left < depth || inner(path)) && entries.some((e) => e.name === ".stfolder")) return;
     if (entries.some((e) => e.name === ".git" && e.dir)) { found.push(path); return; }
     if (left <= 0) return;
     for (const e of entries) if (e.dir && !e.name.startsWith(".") && e.name !== "node_modules") await walk(`${path}/${e.name}`, left - 1);
   };
-  for (const root of roots) if (root) await walk(String(root).replace(/\\/g, "/").replace(/\/+$/, ""), depth);
+  const tops = roots.filter(Boolean).map((r) => String(r).replace(/\\/g, "/").replace(/\/+$/, ""));
+  // A search folder inside another one (a space's folder under ~/Repos) is skipped as a mirror like any subfolder;
+  // a search folder that is itself the synced one (~/Repos on both computers) is searched.
+  const inner = (p) => tops.some((t) => t !== p && p.toLowerCase().startsWith(t.toLowerCase() + "/"));
+  for (const root of tops) await walk(root, depth);
   return found;
 }
 
