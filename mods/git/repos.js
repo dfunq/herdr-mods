@@ -1,0 +1,44 @@
+// Where the watched GitHub repos (the work mod's shared "github.watch", owner/name) are cloned on
+// this computer, for the git panel's repo picker. Pure apart from the `list` and `origin` callbacks,
+// so it runs under `node --test`.
+
+// owner/name from a GitHub remote URL (https or ssh), else null.
+export function ghName(url) {
+  const m = String(url ?? "").trim().match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/);
+  return m ? m[1] : null;
+}
+
+// Folders that hold a git clone (a .git folder, not a worktree's .git file), at most `depth`
+// levels under each root. list(path) resolves with [{ name, dir }] or [] when it can't read.
+export async function clones(roots, list, depth = 2, cap = 600) {
+  const found = [], seen = new Set();
+  const walk = async (path, left) => {
+    if (found.length >= cap || seen.has(path)) return;
+    seen.add(path);
+    const entries = await list(path);
+    if (entries.some((e) => e.name === ".git" && e.dir)) { found.push(path); return; }
+    if (left <= 0) return;
+    for (const e of entries) if (e.dir && !e.name.startsWith(".") && e.name !== "node_modules") await walk(`${path}/${e.name}`, left - 1);
+  };
+  for (const root of roots) if (root) await walk(root.replace(/[\\/]+$/, ""), depth);
+  return found;
+}
+
+// name (lowercased owner/name) → every path cloned from it, shortest first. origin(path)
+// resolves with the remote URL or "".
+export async function locate(paths, origin) {
+  const urls = await Promise.all(paths.map((p) => origin(p).catch(() => "")));
+  const out = new Map();
+  paths.forEach((p, i) => {
+    const n = ghName(urls[i])?.toLowerCase();
+    if (n) out.set(n, [...(out.get(n) ?? []), p]);
+  });
+  for (const list of out.values()) list.sort((a, b) => a.length - b.length || a.localeCompare(b));
+  return out;
+}
+
+// The picker's rows for a search: watched repos whose name has every word of the query.
+export function matches(watched, query) {
+  const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  return (watched ?? []).filter((n) => words.every((w) => n.toLowerCase().includes(w)));
+}

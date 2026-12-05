@@ -19,8 +19,10 @@
 // so they never take .git/index.lock.
 
 import { View, div, svg, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, layout, checking, window as app } from "herdr";
+import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, layout, checking, window as app, shared, home } from "herdr";
+import * as fs from "fs/promises";
+import { clones, locate, matches } from "./repos.js";
 import * as P from "./parse.js";
 import { perform, pushTarget } from "./ops.js";
 import { layout as lanes, TOP, MID } from "./lanes.js";
@@ -115,6 +117,12 @@ export default class Git extends View {
     });
     this.input.on("submit", (_e, cx) => this.commit(cx));
     this.message = "";
+    // The repo picker: a watched repo chosen by hand ({ name, path }), else follow the focused pane.
+    try { this.pick = JSON.parse(recall("git.pick") || "null"); } catch { this.pick = null; }
+    this.menu = false;
+    this.clonesAt = null;    // name (lowercased) → local path, once looked for
+    this.query = InputState.new({ placeholder: "Search watched repos…" });
+    this.query.on("change", (_e, cx) => cx.notify());
     if (checking()) return;
     cx.timer.every(TICK, (cx) => this.tick(cx));
     cx.spawn(async (cx) => {
@@ -126,6 +134,70 @@ export default class Git extends View {
         cx.notify();
       }
     });
+  }
+
+  // Where to read: the picked repo, else the focused pane's folder.
+  loc() { return this.pick?.path ? { cwd: this.pick.path, on: null } : location(); }
+
+  openMenu(cx) {
+    this.menu = !this.menu;
+    if (!this.menu) return cx.notify();
+    this.query.set_value("");
+    this.query.focus();
+    cx.notify();
+    if (this.clonesAt) return;
+    cx.spawn(async (cx) => {
+      const h = home(), fix = (p) => String(p).replace(/^~(?=$|[\\/])/, h);
+      // The work mod's repos folder, the usual ones and every space's folder; not all of home (Library is slow).
+      const roots = [...new Set([fix(shared("github.root") || "~/.dev"), ...["Repos", "repos", "src", "code", "dev", "Projects", "projects"].map((d) => `${h}/${d}`),
+        ...spaces().filter((s) => !s.machine).map((s) => s.folder).filter((f) => f && f !== h)])];
+      const list = (p) => fs.readdir(p, { withFileTypes: true }).then((es) => es.map((e) => ({ name: e.name, dir: e.isDirectory() }))).catch(() => []);
+      const found = await clones(roots, list);
+      this.clonesAt = await locate(found, (p) => exec("git", ["-C", p, "remote", "get-url", "origin"]).then((r) => (r.code === 0 ? r.stdout : "")));
+      cx.notify();
+    });
+  }
+
+  choose(pick, cx) {
+    this.pick = pick;
+    store("git.pick", JSON.stringify(pick));
+    this.menu = false;
+    this.dirty = true;
+    this.refresh(cx);
+    cx.notify();
+  }
+
+  repoMenu(t) {
+    const watched = shared("github.watch") || [], rows = matches(watched, this.query.value());
+    const row = (id, label, sub, on, off, act) => h_flex().id(id).px(8).py(4).gap(8).items_center().rounded(5)
+      .when(!off, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => act(cx)))
+      .child(div().w(10).flex_none().text_color(t.accent).child(on ? "✓" : ""))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_size(12).text_color(off ? t.dim : t.foreground).child(label))
+        .when(Boolean(sub), (e) => e.child(div().truncate().text_size(10.5).text_color(t.dim).child(sub))));
+    const list = v_flex().gap(1)
+      .child(row("git-pick-auto", "Follow the focused terminal", null, !this.pick, false, (cx) => this.choose(null, cx)))
+      .child(div().h(1).my(3).bg(t.border));
+    if (!watched.length) list.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).whitespace_normal().child("No watched repos: choose some in the work panel's GitHub settings."));
+    else if (!rows.length) list.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).child("No match"));
+    for (const name of rows) {
+      const paths = this.clonesAt?.get(name.toLowerCase()) ?? [];
+      if (!paths.length) {
+        list.child(row(`git-pick-${name}`, name, this.clonesAt ? "Not cloned on this computer" : "Looking for it…", false, true, null));
+        continue;
+      }
+      // One row per clone: the same repo can be checked out in several folders.
+      paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home(), "~"),
+        this.pick?.name === name && this.pick?.path === path, false, (cx) => this.choose({ name, path }, cx))));
+    }
+    return div().id("git-menu-wrap").absolute().top(0).left(0).right(0).bottom(0)
+      .child(div().id("git-menu-dismiss").absolute().top(0).left(0).right(0).bottom(0).on_click((_e, cx) => { this.menu = false; cx.notify(); }))
+      .child(v_flex().id("git-menu").absolute().top(36).left(8).right(8).max_h(340).p(6).gap(6).rounded(8)
+        .bg(t.raised).border_1().border_color(t.border).overflow_hidden()
+        .on_click((_e, cx) => cx.stop_propagation())
+        .child(h_flex().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).items_center()
+          .child(Input.new(this.query).flex_1().h_full().text_size(12).text_color(t.foreground)))
+        .child(div().id("git-menu-list").flex_1().min_h(0).overflow_y_scroll().child(list)));
   }
 
   draftKey() { return `git.draft:${this.on ?? ""}|${this.root}`; }
@@ -172,7 +244,7 @@ export default class Git extends View {
 
   refresh(cx) {
     if (this.reading || checking()) return;
-    const at = location(), key = JSON.stringify(at);
+    const at = this.loc(), key = JSON.stringify(at);
     const moved = key !== this.at?.key;
     if (moved) {
       this.at = { key, ...at };
@@ -671,7 +743,12 @@ export default class Git extends View {
     return v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().h(38).px(12).gap(6).items_center()
         .child(div().font_semibold().child("Git"))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(this.root ? base(this.root) : ""))
+        .child(h_flex().id("git-repo").flex_1().min_w(0).h(24).px(6).gap(4).items_center().rounded(5).cursor_pointer()
+          .when(this.menu, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.openMenu(cx))
+          .child(div().flex_shrink(1).min_w(0).truncate().text_size(11.5).text_color(this.pick ? t.foreground : t.muted)
+            .child(this.pick?.name ?? (this.root ? base(this.root) : "Choose a repo")))
+          .child(svg(ICON("chevron-down")).size(11).flex_none().text_color(t.dim)))
         .child(this.button(t, "git-fetch", null, (cx) => this.remote("fetch", cx), { icon: "fetch", spin: this.busy === "fetch", tip: "Fetch every remote", off }))
         .child(this.button(t, "git-pull", st.behind ? String(st.behind) : null, (cx) => this.remote("pull", cx), { icon: "pull", spin: this.busy === "pull", tip: st.upstream ? `Pull from ${st.upstream} (fast-forward only)` : "No upstream", off: off || !st.upstream }))
         .child(this.button(t, "git-push", st.ahead ? String(st.ahead) : null, (cx) => this.remote("push", cx), { icon: "push", spin: this.busy === "push", tip: to ? `Push to ${to.remote}/${to.remoteBranch}${to.track ? " (and track it)" : ""}` : "Nowhere to push", off: off || !to }))
@@ -687,10 +764,10 @@ export default class Git extends View {
 
   render(cx) {
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
-    if (!checking() && JSON.stringify(location()) !== this.at?.key && this.shows()) this.refresh(cx);
+    if (!checking() && JSON.stringify(this.loc()) !== this.at?.key && this.shows()) this.refresh(cx);
     const height = (this.size.height || 600) / zoom;
     const lowerPx = Math.max(LEAST, Math.min(height - 38 - 30 - LEAST, height * this.split));
-    return v_flex().id("git-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    return v_flex().id("git-root").relative().size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .rounded(10).bg(t.background).border_1().border_color(t.border)
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .on_window_mouse_move((e, cx) => {
@@ -707,7 +784,8 @@ export default class Git extends View {
         .on_mouse_down("left", (e, cx) => { this.drag = { y: e.position.y, split: this.split }; cx.stop_propagation(); }))
       .when(Boolean(this.note), (e) => e.child(div().flex_none().px(12).py(4).text_size(11).whitespace_normal()
         .text_color(this.note.error ? t.ansi1 : t.muted).when(this.note.error, (n) => n.bg(t.ansi1 + "14")).child(this.note.text)))
-      .child(div().h(lowerPx).flex_none().min_h(0).relative().child(this.lower(t)));
+      .child(div().h(lowerPx).flex_none().min_h(0).relative().child(this.lower(t)))
+      .when(this.menu, (e) => e.child(this.repoMenu(t)));
   }
 
   async close() {
