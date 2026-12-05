@@ -895,19 +895,22 @@ export default class Jira extends View {
 
   // Status filter: an All button plus a dropdown checklist (one or many statuses).
   // The filter controls (All, Status, Order, Group, List | Board). inline: { bar, menu } for the board's one-row toolbar.
+  // The status, group and order controls: { bar, menu }. `inline` (the wide board, on the search row)
+  // keeps them at their natural widths; otherwise (a row of its own, the side panel) the row is held to
+  // the panel's width, so the Status picker shrinks and All · N goes before Group and Order are cut off.
   pills(all, inline = false) {
     const t = theme(), on = this.picked();
     const chosen = all.filter(g => on.has(g.name)), none = !chosen.length;
     const summary = none ? "Status" : chosen.length === 1 ? chosen[0].name : `${chosen.length} statuses`;
-    const bar = (inline ? h_flex().flex_none().gap(6).items_center() : h_flex().gap(6).px(10).pb(6).items_center())
-      // All · N is the first thing to go when the panel is too narrow for it.
-      .when(inline || (this.size?.width ?? 999) >= 380, el => el.child(h_flex().id("f-all").flex_none().px(10).h(26).items_center().rounded(6).border(1).text_size(11.5)
+    const bar = (inline ? h_flex().flex_none().gap(6).items_center() : h_flex().w_full().min_w(0).overflow_hidden().gap(6).items_center())
+      // All · N is the first thing to go when the panel is too narrow for it (the width less the toolbar).
+      .when(inline || (this.size?.width ?? 999) - STRIP >= 400, el => el.child(h_flex().id("f-all").flex_none().px(10).h(26).items_center().rounded(6).border(1).text_size(11.5)
         .border_color(none ? t.accent : t.border).when(none, el => el.bg(t.selected))
         .text_color(none ? t.foreground : t.muted).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { try { localStorage.setItem("jira.statuses", "[]"); } catch {} this.menu = false; cx.notify(); })
         .child(`All · ${this.issues.length}${this.more ? "+" : ""}`)))
       // The Status picker gives up width first as the panel narrows.
-      .child(h_flex().id("f-menu").when(inline, el => el.w(180).flex_none()).when(!inline, el => el.flex_1().max_w(180).min_w(64)).px(10).h(26).gap(6).items_center().rounded(6).border(1).text_size(11.5)
+      .child(h_flex().id("f-menu").when(inline, el => el.w(180).flex_none()).when(!inline, el => el.flex_1().flex_basis(0).max_w(180).min_w(64)).px(10).h(26).gap(6).items_center().rounded(6).border(1).text_size(11.5)
         .border_color(this.menu || !none ? t.accent : t.border).when(!none, el => el.bg(t.selected))
         .text_color(none ? t.muted : t.foreground).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.menu = !this.menu; this.gmenu = false; this.omenu = false; cx.notify(); })
@@ -916,7 +919,7 @@ export default class Jira extends View {
         .child(div().text_size(10).text_color(t.dim).child(this.menu ? "▴" : "▾")))
       .child(this.groupButton())
       .child(this.orderButton());
-    const out = menu => inline ? { bar, menu } : menu ? v_flex().child(bar).child(menu) : bar;
+    const out = menu => ({ bar, menu });
     if (this.omenu) return out(this.orderMenu());
     if (this.gmenu) return out(this.groupMenu());
     if (!this.menu) return out(null);
@@ -1179,7 +1182,7 @@ export default class Jira extends View {
     const t = theme();
     // A wide board puts its filter controls on the search row, to the right of the JQL box.
     const wide = this.board() && (this.size?.width ?? 0) >= 900;
-    const parts = !this.error && this.issues.length > 0 ? this.pills(this.groups(), true) : null;
+    const parts = !this.error && this.issues.length > 0 ? this.pills(this.groups(), wide) : null;
     const tools = wide ? parts : null;
     // Dropdowns draw over the list or board (absolute, painted last), never pushing it down.
     const W = this.size?.width ?? 0, top = 82; // under the 42 px header and the 40 px search row
