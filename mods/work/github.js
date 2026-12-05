@@ -3,6 +3,7 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, window } from "herdr";
+import { onWindows } from "./twg.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
 
@@ -10,7 +11,7 @@ export const GH_ICON = "mods/work/icons/github.svg";
 // Only web and mail links are handed to the system: ticket and PR text can carry any link.
 export const openUrl = url => {
   if (!/^(https?:\/\/|mailto:)/i.test(String(url || ""))) return;
-  return window().platform === "windows" ? exec("rundll32", ["url.dll,FileProtocolHandler", url]) : exec("open", [url]);
+  return onWindows() ? exec("rundll32", ["url.dll,FileProtocolHandler", url]) : exec("open", [url]);
 };
 // False only while the window is hidden; polling waits for it to come back.
 export const shown = () => { try { return window()?.visible !== false; } catch { return true; } };
