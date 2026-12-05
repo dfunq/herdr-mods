@@ -128,7 +128,7 @@ export default class SysMon extends View {
       .child(div().w(84).flex_none().text_right().text_color(pct == null ? t.dim : t.muted).truncate().child(value));
   }
 
-  // System | Claude, with a short note on the right (how old the Claude reading is, or why).
+  // The System | Usage switch.
   header() {
     const t = theme();
     // A small two-part switch, like the header's Terminal | Board: icon and label per side, a line between.
@@ -147,12 +147,13 @@ export default class SysMon extends View {
       if (this.uNote && !this.u) note = this.uNote;
       else if (this.uNote || (age != null && age > 3 * USAGE_EVERY)) note = `${age == null ? "" : span(age) + " ago"}${this.uNote ? ` · ${this.uNote}` : ""}`;
     }
-    return h_flex().id("head").h(18).gap(6).items_center().text_size(10)
-      .child(h_flex().h_full().flex_none().rounded(5).border(1).border_color(t.border).overflow_hidden()
+    // Below the metrics, centered; how old the usage reading is (or why) sits just above it.
+    return v_flex().id("foot").pt(4).gap(3).items_center().text_size(10)
+      .when(!!note, el => el.child(div().text_color(t.dim).truncate().child(note)))
+      .child(h_flex().h(18).flex_none().rounded(5).border(1).border_color(t.border).overflow_hidden()
         .child(tab("system", "system", "System"))
         .child(div().w(1).h_full().bg(t.border))
-        .child(tab("claude", "usage", "Usage")))
-      .child(div().flex_1().text_right().text_color(t.dim).truncate().child(note));
+        .child(tab("claude", "usage", "Usage")));
   }
 
   usageRow(id, label, w) {
@@ -165,10 +166,9 @@ export default class SysMon extends View {
 
   render() {
     const t = theme(), r = this.r;
-    const root = v_flex().id("root").size_full().justify_center().px(16).gap(2).text_size(11).text_color(t.foreground)
-      .child(this.header());
+    const root = v_flex().id("root").size_full().justify_center().px(16).gap(2).text_size(11).text_color(t.foreground);
     if (this.view === "claude")
-      return root.child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week));
+      return root.child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week)).child(this.header());
     const pct = n => n == null ? "n/a" : `${Math.round(n)}%`;
     const mem = r.memTotal ? 100 * (r.memUsed ?? 0) / r.memTotal : null;
     const ram = r.memUsed != null && r.memTotal ? `${gb(r.memUsed)}/${gb(r.memTotal)} GB` : "n/a";
@@ -176,6 +176,7 @@ export default class SysMon extends View {
     return root
       .child(this.row("cpu", "CPU", r.cpu, pct(r.cpu)))
       .child(this.row("ram", "RAM", mem, ram))
-      .child(this.row("gpu", "GPU", r.gpu, r.gpu == null ? "n/a" : pct(r.gpu) + vram));
+      .child(this.row("gpu", "GPU", r.gpu, r.gpu == null ? "n/a" : pct(r.gpu) + vram))
+      .child(this.header());
   }
 }
