@@ -3,7 +3,7 @@
 // A System | Claude switch on top swaps in the Claude account's usage against its limits
 // (5-hour and 7-day percent used, and when each resets), read once a minute while shown.
 // See usage.js for where that comes from. The choice is remembered.
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, theme, checking, window, home, readTextFile } from "herdr";
 import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCache, span } from "./usage.js";
@@ -131,19 +131,27 @@ export default class SysMon extends View {
   // System | Claude, with a short note on the right (how old the Claude reading is, or why).
   header() {
     const t = theme();
-    const tab = (id, label) => div().id(`v-${id}`).cursor_pointer()
-      .text_color(this.view === id ? t.foreground : t.dim).hover(s => s.text_color(t.foreground))
-      .on_click((_e, cx) => this.show(id, cx)).child(label);
+    // A small two-part switch, like the header's Terminal | Board: icon and label per side, a line between.
+    const tab = (id, icon, label) => {
+      const on = this.view === id;
+      return h_flex().id(`v-${id}`).h_full().px(6).gap(4).items_center().cursor_pointer()
+        .text_color(on ? t.foreground : t.dim).when(on, el => el.bg(t.selected))
+        .hover(s => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => this.show(id, cx))
+        .child(svg(`mods/sysmon/icons/${icon}.svg`).w(11).h(11).flex_none().text_color(on ? t.accent : t.dim))
+        .child(label);
+    };
     let note = "";
     if (this.view === "claude") {
       const age = this.u?.at == null ? null : Date.now() - this.u.at;
       if (this.uNote && !this.u) note = this.uNote;
       else if (this.uNote || (age != null && age > 3 * USAGE_EVERY)) note = `${age == null ? "" : span(age) + " ago"}${this.uNote ? ` · ${this.uNote}` : ""}`;
     }
-    return h_flex().id("head").h(12).gap(6).items_center().text_size(10)
-      .child(tab("system", "System"))
-      .child(div().text_color(t.dim).child("|"))
-      .child(tab("claude", "Claude"))
+    return h_flex().id("head").h(18).gap(6).items_center().text_size(10)
+      .child(h_flex().h_full().flex_none().rounded(5).border(1).border_color(t.border).overflow_hidden()
+        .child(tab("system", "system", "System"))
+        .child(div().w(1).h_full().bg(t.border))
+        .child(tab("claude", "usage", "Usage")))
       .child(div().flex_1().text_right().text_color(t.dim).truncate().child(note));
   }
 
