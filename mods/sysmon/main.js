@@ -76,11 +76,11 @@ export default class SysMon extends View {
     if (tok) {
       try {
         const res = await Promise.race([
-          // Never followed to another host: the login goes to api.anthropic.com over HTTPS only.
-          fetch(USAGE_URL, { redirect: "error", headers: { ...USAGE_HEADERS, Authorization: `Bearer ${tok}` } }),
+          fetch(USAGE_URL, { headers: { ...USAGE_HEADERS, Authorization: `Bearer ${tok}` } }),
           cx.sleep(15000).then(() => { throw new Error("timeout"); }),
         ]);
-        if (res.redirected || (res.url && new URL(res.url).origin !== new URL(USAGE_URL).origin)) throw new Error("redirected");
+        // herdr's fetch has no redirect option: an answer from anywhere but api.anthropic.com is dropped.
+        if (res.url && new URL(res.url).origin !== new URL(USAGE_URL).origin) throw new Error("redirected");
         const u = res.ok ? parseUsage(await res.json(), Date.now()) : null;
         if (u) { this.u = { ...u, live: true }; this.uNote = null; this.uNext = Date.now() + USAGE_EVERY; return; }
         this.uNote = res.status === 429 ? "rate-limited" : res.status === 401 ? "sign in to Claude Code" : `error ${res.status}`;
