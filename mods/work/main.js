@@ -1169,7 +1169,7 @@ export default class Jira extends View {
         .when(this.board() && !this.boardTab, el => el.child(this.icon("open-tab", "⤢", () => this.openBoardTab(), { size: 15 })))
         .child(this.icon("refresh", "↻", cx => this.load(cx), { size: 17 })))
       .child(h_flex().px(10).py(6).items_center().on_key_down((e, cx) => this.searchKey(e, cx)).child(
-        h_flex().flex_1().when(wide, el => el.max_w(960).min_w(360)).h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
+        h_flex().flex_1().when(wide, el => el.min_w(360)).h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground))
           .when(!!this.hasText || !!this.query, el => el.child(div().id("q-clear").w(20).h(20).flex_none().flex().items_center().justify_center()
             .rounded(10).text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -1188,7 +1188,7 @@ export default class Jira extends View {
           .text_size(13).font_semibold().text_color(this.cheat ? t.accent : t.muted)
           .on_click((_e, cx) => { this.cheat = !this.cheat; this.fmenu = false; cx.notify(); })
           .child("?"))
-        .when(!!tools, el => el.child(div().flex_1().min_w(20)).child(tools.bar)))
+        .when(!!tools, el => el.child(div().w(24).flex_none()).child(tools.bar)))
       .when(!!this.jqlErr, el => el.child(h_flex().mx(10).mb(6).px(8).py(5).gap(6).rounded(6).border(1).border_color(t.blocked)
         .child(div().flex_none().text_size(11).font_semibold().text_color(t.blocked).child("JQL"))
         .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.foreground).child(this.jqlErr))))
