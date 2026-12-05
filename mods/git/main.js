@@ -120,7 +120,7 @@ export default class Git extends View {
     this.input.on("submit", (_e, cx) => this.commit(cx));
     this.message = "";
     // The repo picker: a watched repo chosen by hand ({ name, path }), else follow the focused pane.
-    try { this.pick = JSON.parse(recall("git.pick") || "null"); } catch { this.pick = null; }
+    try { this.repoPick = JSON.parse(recall("git.pick") || "null"); } catch { this.repoPick = null; }
     this.menu = false;
     this.clonesAt = null;    // name (lowercased) → local path, once looked for
     this.query = InputState.new({ placeholder: "Search watched repos…" });
@@ -143,7 +143,7 @@ export default class Git extends View {
   }
 
   // Where to read: the picked repo, else the focused pane's folder.
-  loc() { return this.pick?.path ? { cwd: this.pick.path, on: null } : location(); }
+  loc() { return this.repoPick?.path ? { cwd: this.repoPick.path, on: null } : location(); }
 
   openMenu(cx) {
     this.menu = !this.menu;
@@ -165,7 +165,7 @@ export default class Git extends View {
   }
 
   choose(pick, cx) {
-    this.pick = pick;
+    this.repoPick = pick;
     store("git.pick", JSON.stringify(pick));
     this.menu = false;
     this.dirty = true;
@@ -182,7 +182,7 @@ export default class Git extends View {
         .child(div().truncate().text_size(12).text_color(off ? t.dim : t.foreground).child(label))
         .when(Boolean(sub), (e) => e.child(div().truncate().text_size(10.5).text_color(t.dim).child(sub))));
     const list = v_flex().gap(1)
-      .child(row("git-pick-auto", "Follow the focused terminal", null, !this.pick, false, (cx) => this.choose(null, cx)))
+      .child(row("git-pick-auto", "Follow the focused terminal", null, !this.repoPick, false, (cx) => this.choose(null, cx)))
       .child(div().h(1).my(3).bg(t.border));
     if (!watched.length) list.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).whitespace_normal().child("No watched repos: choose some in the work panel's GitHub settings."));
     else if (!rows.length) list.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).child("No match"));
@@ -194,7 +194,7 @@ export default class Git extends View {
       }
       // One row per clone: the same repo can be checked out in several folders.
       paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home(), "~"),
-        this.pick?.name === name && this.pick?.path === path, false, (cx) => this.choose({ name, path }, cx))));
+        this.repoPick?.name === name && this.repoPick?.path === path, false, (cx) => this.choose({ name, path }, cx))));
     }
     return div().id("git-menu-wrap").absolute().top(0).left(0).right(0).bottom(0)
       .child(div().id("git-menu-dismiss").absolute().top(0).left(0).right(0).bottom(0).on_click((_e, cx) => { this.menu = false; cx.notify(); }))
@@ -783,9 +783,9 @@ export default class Git extends View {
         h_flex().id("git-repo").flex_1().min_w(0).h(28).px(8).gap(6).items_center().rounded(6).border(1)
           .border_color(this.menu ? t.accent : t.input).bg(t.background).cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.openMenu(cx))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(this.pick || this.root ? t.foreground : t.muted)
-            .child(this.pick?.name ?? (this.root ? base(this.root) : "Choose a repo")))
-          .when(!this.pick && Boolean(this.root), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child("focused terminal")))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(this.repoPick || this.root ? t.foreground : t.muted)
+            .child(this.repoPick?.name ?? (this.root ? base(this.root) : "Choose a repo")))
+          .when(!this.repoPick && Boolean(this.root), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child("focused terminal")))
           .child(svg(ICON("chevron-down")).size(12).flex_none().text_color(t.dim))))
       .child(h_flex().px(10).pt(4).pb(2).flex_none().child(
         h_flex().flex_1().h(28).px(8).gap(6).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
