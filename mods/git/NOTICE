@@ -1,0 +1,10 @@
+The git mod adapts code from Herdr Power Tools (its git-panel package),
+which carries this notice:
+
+  Herdr Power Tools
+  Copyright 2026 Stefano Ginella
+
+It is licensed under the Apache License, Version 2.0 (LICENSE.apache-2.0 in
+this folder). lanes.js and parse.js are modified copies of its lanes.js and
+git.js; ops.js and main.js adapt parts of its ops.js, git-guard.js and
+main.js. Each of those files says what was changed. The icons are this mod's own.
