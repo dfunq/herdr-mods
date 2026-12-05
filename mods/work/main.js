@@ -5,7 +5,7 @@ import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
 import { statusGroups, boardColumns, transitionTo } from "./board.js";
 import { search, getIssue, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
-import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window } from "herdr";
+import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout } from "herdr";
 
 const STRIP = 48;
 const DIR = () => `${home()}/.herdr-jira`;
@@ -51,6 +51,13 @@ const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "S
 const WRITE_WAIT = WRITE_MS + 15000;
 const whyWrite = e => { const m = String(e?.message || e); return m === TIMEOUT || /in time|can't be read/.test(m)
   ? "Jira didn't answer in time. The change may have gone through: check the issue before trying again." : why(e); };
+
+// A node of the shown layout by id (layout() is the tree as written, with saved clicks).
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) { const found = findNode(child, id); if (found) return found; }
+  return null;
+}
 
 function typeIcon(type) {
   const n = (type?.name || "").toLowerCase();
@@ -184,7 +191,15 @@ export default class Jira extends View {
     cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if (c === "tool-github" || c === "tool-jira") this.setTool(c.slice(5)); cx.notify(); } });
     this.load(cx);
     // Polls only while the window shows; a tick soon after it comes back catches up.
-    cx.timer.every(15000, cx => { if (shown() && Date.now() - (this.loadedAt || 0) >= 120000) this.load(cx); });
+    // The layout's board behind the Terminal | Board switch polls only while it is the one shown.
+    cx.timer.every(15000, cx => { if (shown() && !this.boardHidden() && Date.now() - (this.loadedAt || 0) >= 120000) this.load(cx); });
+  }
+
+  // True for the board block in the layout's "view" stack while the terminals show.
+  boardHidden() {
+    if (!this.boardTab) return false;
+    const view = findNode(layout(), "view");
+    return !!view && view.active !== "board" && (view.children || []).some(c => c.id === "board" && c.content?.mod === "work");
   }
 
   jql() {
@@ -909,8 +924,10 @@ export default class Jira extends View {
       .child(seg("lay-board", "Board", on, cx => this.setBoard(true, cx)));
   }
 
+  // With the Terminal | Board switch in the layout, show the board there; else open it as a tab.
   openBoardTab() {
     if (checking()) return;
+    if (findNode(layout(), "view")?.children?.some(c => c.id === "board")) { run("layout.select", { stack: "view", child: "board" }); return; }
     run("tab.new", { name: "Jira board", mod: "work", props: { board: true } });
   }
 

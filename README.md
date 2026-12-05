@@ -1,6 +1,6 @@
 # herdr mods
 
-Mods for the [herdr](https://herdr.dev) app, made to pair with [peerlink](https://github.com/dfunq/peerlink), which lets the Claude Code agents in your herdr panes talk to each other. The **work** mod is a side panel for your work: Jira issues and sprints (grouped by status, assignee or epic; a sub-task shows under "No epic", since its parent is a story), a **Board** view beside the list (one column per status; drag a card to another column to move the issue there, or open the board as a full-width tab), GitHub PRs and issues, view tabs you can drag into your own order (the first one is where the panel opens), a **Send to agent** button that hands a ticket to a running peerlink agent, and a button that opens peerlink's web UI. The **sysmon** mod is a small readout of this computer's CPU, memory and GPU use (with GPU memory where the system reports it; "n/a" when nothing answers), read every 2 seconds and paused while the window is hidden. The layout, `herdr-work`, puts the work panel beside peerlink's Spaces and Agents panels and the system monitor at the bottom of the sidebar, with a **System monitor** switch in herdr's Settings › Look to turn it off.
+Mods for the [herdr](https://herdr.dev) app, made to pair with [peerlink](https://github.com/dfunq/peerlink), which lets the Claude Code agents in your herdr panes talk to each other. The **work** mod is a side panel for your work: Jira issues and sprints (grouped by status, assignee or epic; a sub-task shows under "No epic", since its parent is a story), a **Board** view beside the list (one column per status; drag a card to another column to move the issue there), GitHub PRs and issues, view tabs you can drag into your own order (the first one is where the panel opens), a **Send to agent** button that hands a ticket to a running peerlink agent, and a button that opens peerlink's web UI. The **sysmon** mod is a small readout of this computer's CPU, memory and GPU use (with GPU memory where the system reports it; "n/a" when nothing answers), read every 2 seconds and paused while the window is hidden. The **view-switch** mod is a **Terminal | Board** switch at the left of herdr's header bar: it flips the main area between your terminals and the full-size Jira board, and picking a tab, space or agent brings the terminals back (also in the command palette: Show terminals, Show Jira board). The layout, `herdr-work`, puts the switch in the header, the work panel beside peerlink's Spaces and Agents panels and the system monitor at the bottom of the sidebar, with a **System monitor** switch in herdr's Settings › Look to turn it off.
 
 peerlink installs them: in its web UI, open Settings → **herdr app**, set the herdr mods folder to your clone of this repo (`herdr_mods_source`), and press **Install herdr mods**.
 
@@ -73,6 +73,38 @@ json.dump(d, open(p, "w"), indent=2)
 PY
 ```
 Readings: macOS uses `iostat`, `vm_stat` and the GPU's own statistics (`ioreg`, no sudo); Linux uses `/proc` and `nvidia-smi` or an AMD card's sysfs; Windows uses `typeperf` (English counter names) and `nvidia-smi`.
+
+## Upgrading to 0.7.0: the Terminal | Board switch
+0.7.0 adds the **view-switch** mod and puts it at the left of `herdr-work`'s header bar. The main area becomes a stack (id `view`) holding the terminals (`main`) and the Jira board (`board`, the work mod with `{"board": true}`). The installer copies the mod but never replaces a layout you already have, so add both to yours (herdr-app picks up the change at once):
+```bash
+python3 - <<'PY'
+import json, os
+p = os.path.expanduser("~/.config/herdr-app/layouts/herdr-work.json")
+d = json.load(open(p))
+def find(n, i):
+    if n.get("id") == i: return n
+    for c in n.get("children", []):
+        f = find(c, i)
+        if f: return f
+work = find(d, "work")
+if not find(d, "view"):
+    kids = work["children"]
+    at = next(i for i, c in enumerate(kids) if c.get("id") == "tabs")
+    tabs = kids[at]
+    tabs.pop("window_drag", None)
+    kids[at] = {"id": "header", "type": "row", "size": tabs.pop("size", {"px": 42}), "window_drag": True, "resizable": False,
+                "children": [{"id": "view-switch", "type": "block", "content": {"mod": "view-switch"}, "size": {"px": 176}}, tabs]}
+    body = find(d, "work-body")
+    i = next(i for i, c in enumerate(body["children"]) if c.get("id") == "main")
+    main = body["children"][i]
+    body["children"][i] = {"id": "view", "type": "stack", "active": "main", "children": [main,
+        {"id": "board", "type": "block", "content": {"mod": "work", "props": {"board": True}},
+         "background": "background", "radius": 10, "border": {"width": 1, "color": "border"}}]}
+json.dump(d, open(p, "w"), indent=2)
+open(p, "a").write("\n")
+PY
+```
+With the switch in the layout, the side panel's ⤢ button shows the board there instead of opening a tab. A board tab opened before stays until you close it. The board polls Jira only while it is the one shown.
 
 Logs are never committed (see `.gitignore`).
 
