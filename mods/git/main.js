@@ -192,7 +192,7 @@ export default class Git extends View {
     }
     return div().id("git-menu-wrap").absolute().top(0).left(0).right(0).bottom(0)
       .child(div().id("git-menu-dismiss").absolute().top(0).left(0).right(0).bottom(0).on_click((_e, cx) => { this.menu = false; cx.notify(); }))
-      .child(v_flex().id("git-menu").absolute().top(36).left(8).right(8).max_h(340).p(6).gap(6).rounded(8)
+      .child(v_flex().id("git-menu").absolute().top(80).left(10).right(10).max_h(340).p(6).gap(6).rounded(8)
         .bg(t.raised).border_1().border_color(t.border).overflow_hidden()
         .on_click((_e, cx) => cx.stop_propagation())
         .child(h_flex().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).items_center()
@@ -488,8 +488,8 @@ export default class Git extends View {
     }
     const work = commit.sha === WORK, head = commit.sha === this.status.oid, merge = commit.parents.length > 1;
     // HEAD is a ring; the uncommitted row and a merge are hollow; the rest are dots.
-    if (head) el.child(div().absolute().left(mid - 5).top(ROW / 2 - 5).w(10).h(10).rounded(5).bg(t.background).border(2).border_color(color));
-    else if (work || merge) el.child(div().absolute().left(mid - 4).top(ROW / 2 - 4).w(8).h(8).rounded(4).bg(t.background).border(1.5).border_color(work ? t.muted : color));
+    if (head) el.child(div().absolute().left(mid - 5).top(ROW / 2 - 5).w(10).h(10).rounded(5).bg(t.chrome).border(2).border_color(color));
+    else if (work || merge) el.child(div().absolute().left(mid - 4).top(ROW / 2 - 4).w(8).h(8).rounded(4).bg(t.chrome).border(1.5).border_color(work ? t.muted : color));
     else el.child(div().absolute().left(mid - 3.5).top(ROW / 2 - 3.5).w(7).h(7).rounded(3.5).bg(color));
     return el;
   }
@@ -739,30 +739,37 @@ export default class Git extends View {
   header(t) {
     const st = this.status, to = pushTarget(st, this.refs.heads, this.remoteNames);
     const branch = st.branch ?? (st.oid ? `detached at ${short(st.oid)}` : this.root ? "no commits yet" : "");
-    const tab = (view, label) => div().id(`git-view-${view}`).px(9).h(20).flex().items_center().rounded(5).text_size(11).cursor_pointer()
-      .when(this.view === view, (e) => e.bg(t.selected).text_color(t.foreground)).when(this.view !== view, (e) => e.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
+    // Styled like the work panel's (Jira, GitHub) header and tabs, so the three read as one toolbar.
+    const tab = (view, label) => div().id(`git-view-${view}`).px(9).py(3).rounded(6).text_size(12).cursor_pointer()
+      .text_color(this.view === view ? t.foreground : t.muted).when(this.view === view, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.view = view; store("git.view", view); cx.notify(); }).child(label);
     const off = !this.root;
     return v_flex().flex_none().border_b(1).border_color(t.border)
-      .child(h_flex().h(38).px(12).gap(6).items_center()
-        .child(div().font_semibold().child("Git"))
-        .child(h_flex().id("git-repo").flex_1().min_w(0).h(24).px(6).gap(4).items_center().rounded(5).cursor_pointer()
-          .when(this.menu, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.openMenu(cx))
-          .child(div().flex_shrink(1).min_w(0).truncate().text_size(11.5).text_color(this.pick ? t.foreground : t.muted)
-            .child(this.pick?.name ?? (this.root ? base(this.root) : "Choose a repo")))
-          .child(svg(ICON("chevron-down")).size(11).flex_none().text_color(t.dim)))
+      .child(h_flex().h(42).px(10).gap(4).flex_none().items_center().border_b(1).border_color(t.border)
+        .child(svg(ICON("git")).w(16).h(16).flex_none().text_color(t.foreground))
+        .child(div().pl(2).font_semibold().text_size(13).child("Git"))
+        .child(div().w(6))
+        .child(tab("graph", "Graph")).child(tab("refs", "Refs"))
+        .child(div().flex_1())
         .child(this.button(t, "git-fetch", null, (cx) => this.remote("fetch", cx), { icon: "fetch", spin: this.busy === "fetch", tip: "Fetch every remote", off }))
         .child(this.button(t, "git-pull", st.behind ? String(st.behind) : null, (cx) => this.remote("pull", cx), { icon: "pull", spin: this.busy === "pull", tip: st.upstream ? `Pull from ${st.upstream} (fast-forward only)` : "No upstream", off: off || !st.upstream }))
         .child(this.button(t, "git-push", st.ahead ? String(st.ahead) : null, (cx) => this.remote("push", cx), { icon: "push", spin: this.busy === "push", tip: to ? `Push to ${to.remote}/${to.remoteBranch}${to.track ? " (and track it)" : ""}` : "Nowhere to push", off: off || !to }))
         .child(this.button(t, "git-refresh", null, (cx) => { this.dirty = true; this.refresh(cx); }, { icon: "refresh", spin: this.reading && !this.busy, tip: "Refresh", off })))
+      // The repo picker, a field like the GitHub panel's search box.
+      .child(h_flex().px(10).pt(8).pb(2).flex_none().child(
+        h_flex().id("git-repo").flex_1().min_w(0).h(28).px(8).gap(6).items_center().rounded(6).border(1)
+          .border_color(this.menu ? t.accent : t.input).bg(t.background).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.openMenu(cx))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(this.pick || this.root ? t.foreground : t.muted)
+            .child(this.pick?.name ?? (this.root ? base(this.root) : "Choose a repo")))
+          .when(!this.pick && Boolean(this.root), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child("focused terminal")))
+          .child(svg(ICON("chevron-down")).size(12).flex_none().text_color(t.dim))))
       .child(h_flex().h(30).px(12).gap(6).items_center()
         .child(svg(ICON("branch")).size(12).flex_none().text_color(t.dim))
         .child(div().flex_shrink(1).min_w(0).truncate().text_size(12).text_color(t.foreground).child(branch))
         .when(Boolean(st.upstream), (e) => e.child(div().flex_shrink(1).min_w(0).truncate().text_size(10.5).text_color(t.dim)
           .child(`${st.upstream}${st.ahead || st.behind ? ` ↑${st.ahead} ↓${st.behind}` : ""}`)))
-        .child(div().flex_1())
-        .child(h_flex().flex_none().p(2).gap(2).rounded(7).bg(t.raised).child(tab("graph", "Graph")).child(tab("refs", "Refs"))));
+        .child(div().flex_1()));
   }
 
   render(cx) {
@@ -771,7 +778,7 @@ export default class Git extends View {
     const height = (this.size.height || 600) / zoom;
     const lowerPx = Math.max(LEAST, Math.min(height - 38 - 30 - LEAST, height * this.split));
     return v_flex().id("git-root").relative().size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
-      .rounded(10).bg(t.background).border_1().border_color(t.border)
+      .bg(t.chrome).border_l(1).border_color(t.border)
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .on_window_mouse_move((e, cx) => {
         if (!this.drag) return;
