@@ -27,9 +27,10 @@ export default class ViewSwitch extends View {
     if (!stack) return div();
     const active = stack.active ?? stack.children?.[0]?.id ?? "main";
 
-    // A different tab or space was picked (tab strip, sidebar, agent list, a key) while
-    // the board shows: go back to the terminals.
-    const f = focused(), where = f ? `${f.space}/${f.tab}` : null;
+    // A different tab, space or agent was picked (tab strip, sidebar, agent list, a key)
+    // while the board shows: go back to the terminals. The focused terminal counts too, so
+    // clicking another agent in the same tab brings its terminal up.
+    const f = focused(), where = f ? `${f.space}/${f.tab}/${f.terminal ?? ""}/${f.agent ?? ""}` : null;
     if (this.where !== null && where !== this.where && active !== "main" && !checking()) show("main");
     this.where = where;
 
