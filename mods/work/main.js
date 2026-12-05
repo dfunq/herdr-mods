@@ -981,7 +981,7 @@ export default class Jira extends View {
 
   column(col, colW = 260) {
     const t = theme(), d = this.cardDrag, target = !!d && d.over === col.name && d.from !== col.name;
-    return v_flex().id(`col-${col.name}`).w(colW).flex_none().h_full().rounded(8).border(1)
+    return v_flex().id(`col-${col.name}`).w(colW).flex_none().min_w(0).overflow_hidden().h_full().rounded(8).border(1)
       .border_color(target ? t.accent : t.border).bg(target ? t.selected : t.background)
       .on_hover((on, cx) => { const d = this.cardDrag; if (on && d && d.over !== col.name) { d.over = col.name; cx.notify(); } })
       .on_mouse_up("left", (_e, cx) => {
@@ -1019,17 +1019,17 @@ export default class Jira extends View {
 
   boardBody() {
     const t = theme();
-    // The columns share the board's width (padding 10 a side, gaps of 8), between 220 and 560 each: narrower scrolls,
-    // wider leaves room on the right.
+    // The columns always share the board's width (padding 10 a side, gaps of 8), up to 560 each: it never scrolls
+    // sideways, and past 560 the room is left on the right.
     const cols = boardColumns(this.ordered(), this.picked()), n = Math.max(1, cols.length);
-    const colW = Math.min(560, Math.max(220, Math.floor(((this.size?.width ?? 1100) - 20 - 8 * (n - 1)) / n)));
+    const colW = Math.min(560, Math.max(1, Math.floor(((this.size?.width ?? 1100) - 20 - 8 * (n - 1)) / n)));
     return v_flex().size_full()
       .when(!!this.boardError, el => el.child(h_flex().mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6)
         .bg("#F871681f").border(1).border_color("#F8716866")
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.boardError))
         .child(div().id("b-err-x").w(20).h(20).flex().items_center().justify_center().rounded(10).text_size(11).text_color(t.dim)
           .hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.boardError = null; cx.notify(); }).child("✕"))))
-      .child(div().id("board").flex_1().min_h(0).overflow_x_scrollbar()
+      .child(div().id("board").flex_1().min_h(0).overflow_hidden()
         .child(h_flex().h_full().px(10).pb(10).gap(8).items_stretch()
           .children(cols.map(c => this.column(c, colW)))));
   }
