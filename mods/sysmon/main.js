@@ -10,8 +10,8 @@ import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCa
 import { MAC_SCRIPT, parseMac, LINUX_SCRIPT, parseLinux, WIN_COUNTERS, NVIDIA_ARGS, parseTypeperf, parseNvidia, blank, gb } from "./read.js";
 
 const TICK = 2000;
-const USAGE_EVERY = 60000;     // the usage endpoint, while the Claude view is shown
-const USAGE_BACKOFF = 300000;  // after it failed (offline, rate-limited, signed out)
+const USAGE_EVERY = 180000;    // the usage endpoint, while the Usage view is shown (it rate-limits at once a minute)
+const USAGE_BACKOFF = 600000;  // after it failed (offline, rate-limited, signed out)
 
 export default class SysMon extends View {
   init(_props, cx) {
@@ -24,6 +24,11 @@ export default class SysMon extends View {
     this.u = null;          // { five, week, at, live }
     this.uNote = null;      // why the reading isn't live, if it isn't
     this.uNext = 0;         // when to ask again
+    // The last good usage reading outlives a reload, so a reload doesn't ask again (the endpoint rate-limits).
+    try {
+      const kept = JSON.parse(localStorage.getItem("sysmon.usage") || "null");
+      if (kept?.u) { this.u = { ...kept.u, live: false }; this.uNext = (kept.at || 0) + USAGE_EVERY; }
+    } catch {}
     if (checking()) return;
     cx.timer.every(TICK, (cx) => this.tick(cx));
     this.tick(cx);
@@ -53,7 +58,7 @@ export default class SysMon extends View {
     if (this.view === view) return;
     this.view = view;
     try { localStorage.setItem("sysmon.view", view); } catch {}
-    this.uNext = 0;
+    if (!this.u) this.uNext = 0;
     cx.notify();
     this.tick(cx);
   }
@@ -84,7 +89,11 @@ export default class SysMon extends View {
         // herdr's fetch has no redirect option: an answer from anywhere but api.anthropic.com is dropped.
         if (res.url && new URL(res.url).origin !== new URL(USAGE_URL).origin) throw new Error("redirected");
         const u = res.ok ? parseUsage(await res.json(), Date.now()) : null;
-        if (u) { this.u = { ...u, live: true }; this.uNote = null; this.uNext = Date.now() + USAGE_EVERY; return; }
+        if (u) {
+          this.u = { ...u, live: true }; this.uNote = null; this.uNext = Date.now() + USAGE_EVERY;
+          try { localStorage.setItem("sysmon.usage", JSON.stringify({ u, at: Date.now() })); } catch {}
+          return;
+        }
         this.uNote = res.status === 429 ? "rate-limited" : res.status === 401 ? "sign in to Claude Code" : `error ${res.status}`;
       } catch { this.uNote = "offline"; }
     } else this.uNote = "sign in to Claude Code";
@@ -131,6 +140,15 @@ export default class SysMon extends View {
   }
 
   // The System | Usage switch.
+  // How old the usage reading is, or why there's none ("" while it's fresh).
+  note() {
+    if (this.view !== "claude") return "";
+    const age = this.u?.at == null ? null : Date.now() - this.u.at;
+    if (this.uNote && !this.u) return this.uNote;
+    if (this.uNote || (age != null && age > 3 * USAGE_EVERY)) return `${age == null ? "" : span(age) + " ago"}${this.uNote ? ` · ${this.uNote}` : ""}`;
+    return "";
+  }
+
   header() {
     const t = theme();
     // A small two-part switch, like the header's Terminal | Board: icon and label per side, a line between.
@@ -143,15 +161,8 @@ export default class SysMon extends View {
         .child(svg(`mods/sysmon/icons/${icon}.svg`).w(11).h(11).flex_none().text_color(on ? t.accent : t.dim))
         .child(label);
     };
-    let note = "";
-    if (this.view === "claude") {
-      const age = this.u?.at == null ? null : Date.now() - this.u.at;
-      if (this.uNote && !this.u) note = this.uNote;
-      else if (this.uNote || (age != null && age > 3 * USAGE_EVERY)) note = `${age == null ? "" : span(age) + " ago"}${this.uNote ? ` · ${this.uNote}` : ""}`;
-    }
-    // Below the metrics, centered; how old the usage reading is (or why) sits just above it.
+    // Below the metrics, centered.
     return v_flex().id("foot").pt(4).pb(5).gap(3).items_center().text_size(10)
-      .when(!!note, el => el.child(div().text_color(t.dim).truncate().child(note)))
       .child(h_flex().h(18).flex_none().rounded(5).border(1).border_color(t.border).overflow_hidden()
         .child(tab("system", "system", "System"))
         .child(div().w(1).h_full().bg(t.border))
@@ -170,7 +181,9 @@ export default class SysMon extends View {
     const t = theme(), r = this.r;
     const root = v_flex().id("root").size_full().justify_end().px(16).gap(2).text_size(11).text_color(t.foreground);
     if (this.view === "claude")
-      return root.when(!!this.account, el => el.child(div().id("acct").w_full().text_center().text_size(10).text_color("#F5B27A").truncate().child(this.account)))
+      return root.when(!!this.account || !!this.note(), el => el.child(h_flex().id("acct").w_full().justify_center().gap(4).text_size(10).min_w(0)
+          .when(!!this.account, el => el.child(div().min_w(0).truncate().text_color("#F5B27A").child(this.account)))
+          .when(!!this.note(), el => el.child(div().flex_none().text_color(t.dim).child(`· ${this.note()}`)))))
         .child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week)).child(this.header());
     const pct = n => n == null ? "n/a" : `${Math.round(n)}%`;
     const mem = r.memTotal ? 100 * (r.memUsed ?? 0) / r.memTotal : null;
