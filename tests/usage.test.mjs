@@ -66,3 +66,11 @@ test("spans are short", () => {
   assert.equal(span(-5), "<1m");
   assert.equal(span(NaN), "?");
 });
+
+test("the signed-in account is its email, else its name", async () => {
+  const { accountOf } = await import("../mods/sysmon/usage.js");
+  assert.equal(accountOf(JSON.stringify({ oauthAccount: { emailAddress: "alex@example.com", displayName: "Alex" } })), "alex@example.com");
+  assert.equal(accountOf(JSON.stringify({ oauthAccount: { displayName: "Alex" } })), "Alex");
+  assert.equal(accountOf("not json"), "");
+  assert.equal(accountOf("{}"), "");
+});

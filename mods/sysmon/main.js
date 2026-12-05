@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, theme, checking, window, home, readTextFile } from "herdr";
-import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCache, span } from "./usage.js";
+import { USAGE_URL, USAGE_HEADERS, KEYCHAIN_ARGS, tokenFrom, parseUsage, parseCache, accountOf, span } from "./usage.js";
 import { MAC_SCRIPT, parseMac, LINUX_SCRIPT, parseLinux, WIN_COUNTERS, NVIDIA_ARGS, parseTypeperf, parseNvidia, blank, gb } from "./read.js";
 
 const TICK = 2000;
@@ -72,6 +72,8 @@ export default class SysMon extends View {
 
   async readUsage(cx) {
     this.uNext = Date.now() + USAGE_BACKOFF;
+    const cfg = await readTextFile(`${home()}/.claude.json`).catch(() => null) ?? "";
+    this.account = accountOf(cfg);
     const tok = await this.token();
     if (tok) {
       try {
@@ -87,7 +89,7 @@ export default class SysMon extends View {
       } catch { this.uNote = "offline"; }
     } else this.uNote = "sign in to Claude Code";
     // Claude Code's own cache, if it's newer than what's shown.
-    const c = parseCache(await readTextFile(`${home()}/.claude.json`).catch(() => null) ?? "", Date.now());
+    const c = parseCache(cfg, Date.now());
     if (c && (!this.u || (c.at ?? 0) > (this.u.at ?? 0))) this.u = { ...c, live: false };
   }
 
@@ -168,7 +170,8 @@ export default class SysMon extends View {
     const t = theme(), r = this.r;
     const root = v_flex().id("root").size_full().justify_end().px(16).gap(2).text_size(11).text_color(t.foreground);
     if (this.view === "claude")
-      return root.child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week)).child(this.header());
+      return root.when(!!this.account, el => el.child(div().id("acct").text_size(10).text_color(t.dim).truncate().child(this.account)))
+        .child(this.usageRow("five", "5h", this.u?.five)).child(this.usageRow("week", "7d", this.u?.week)).child(this.header());
     const pct = n => n == null ? "n/a" : `${Math.round(n)}%`;
     const mem = r.memTotal ? 100 * (r.memUsed ?? 0) / r.memTotal : null;
     const ram = r.memUsed != null && r.memTotal ? `${gb(r.memUsed)}/${gb(r.memTotal)} GB` : "n/a";

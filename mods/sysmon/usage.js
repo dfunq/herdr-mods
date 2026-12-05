@@ -58,6 +58,14 @@ export function parseCache(text, now) {
 }
 
 // A duration in milliseconds, short: "<1m", "38m", "2h 14m", "3d 4h".
+// The account Claude Code is signed in to (its email, else its name) from ~/.claude.json; "" when unknown.
+export function accountOf(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return ""; }
+  const a = j?.oauthAccount;
+  return String(a?.emailAddress || a?.displayName || "");
+}
+
 export function span(ms) {
   if (!Number.isFinite(ms)) return "?";
   const m = Math.floor(Math.max(0, ms) / 60000);
