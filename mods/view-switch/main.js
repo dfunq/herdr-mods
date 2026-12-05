@@ -2,9 +2,11 @@
 // layout's "view" stack between the shown tab's terminals ("main") and the work mod's
 // full-size Jira board ("board"). Choosing a tab, space or agent elsewhere brings the
 // terminals back, so the board never hides the terminal you just asked for.
+// In this layout the git panel opens from the work panel's toolbar, so this mod also turns off
+// the tab bar's own Changes button (shared "workspace.panels"), which would open nothing.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { layout, run, theme, focused, checking } from "herdr";
+import { layout, run, theme, focused, checking, shared, setShared } from "herdr";
 
 const STACK = "view";
 
@@ -25,6 +27,9 @@ export default class ViewSwitch extends View {
   render() {
     const t = theme(), root = layout(), stack = find(root, STACK);
     if (!stack) return div();
+    // Files stays in the tab bar; the git panel opens from the work toolbar.
+    const panels = shared("workspace.panels") ?? ["files", "changes"];
+    if (panels.includes("changes") && !checking()) setShared("workspace.panels", panels.filter(p => p !== "changes"));
     const active = stack.active ?? stack.children?.[0]?.id ?? "main";
 
     // A different tab, space or agent was picked (tab strip, sidebar, agent list, a key)

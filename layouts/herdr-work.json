@@ -242,13 +242,6 @@
                       "content": {
                         "mod": "files"
                       }
-                    },
-                    {
-                      "id": "changes",
-                      "type": "block",
-                      "content": {
-                        "mod": "changes"
-                      }
                     }
                   ],
                   "active": "files"
@@ -277,6 +270,19 @@
         }
       ],
       "resizable": false
+    },
+    {
+      "id": "side-git",
+      "type": "block",
+      "content": {
+        "mod": "git"
+      },
+      "size": {
+        "px": 440
+      },
+      "min": 300,
+      "max": 900,
+      "hidden": true
     },
     {
       "id": "work-panel",

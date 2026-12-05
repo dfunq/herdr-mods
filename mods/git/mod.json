@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "Git",
+  "palette": [
+    { "title": "Git: Fetch", "command": "git.fetch", "group": "Git", "words": "remote" },
+    { "title": "Git: Pull", "command": "git.pull", "group": "Git", "words": "remote fast-forward" },
+    { "title": "Git: Push", "command": "git.push", "group": "Git", "words": "remote" },
+    { "title": "Git: Refresh", "command": "git.refresh", "group": "Git", "words": "reload" },
+    { "title": "Git: Show Graph", "command": "git.graph", "group": "Git", "words": "history log commits" },
+    { "title": "Git: Show Refs", "command": "git.refs", "group": "Git", "words": "branches tags stashes remotes" }
+  ]
+}

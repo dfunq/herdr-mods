@@ -558,7 +558,7 @@ export function installGithub(P) {
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
   P.ghSettingsInit = function (cx) {
     this.stTab = "integrations";
-    this.intOn = { jira: enabled("jira"), github: enabled("github") };
+    this.intOn = { jira: enabled("jira"), github: enabled("github"), git: enabled("git") };
     // Agents go by name here, as in the send dialog: the default saved is the name it looks for.
     this.defAgent = agentName((shared("jira.send") || {}).agent || "");
     this.agentList = liveAgents().map(a => a.name);
@@ -613,7 +613,8 @@ export function installGithub(P) {
         .child(heading("INTEGRATIONS"))
         .child(note("Turned-off integrations leave the toolbar and stop refreshing."))
         .child(item("jira", "Jira", image("mods/work/icons/jira.svg").w(20).h(20), "Your issues and the sprint, via your twg login"))
-        .child(item("github", "GitHub", svg(GH_ICON).w(20).h(20).text_color(t.foreground), "Open PRs in watched repos, via your gh login"));
+        .child(item("github", "GitHub", svg(GH_ICON).w(20).h(20).text_color(t.foreground), "Open PRs in watched repos, via your gh login"))
+        .child(item("git", "Git", svg("mods/work/icons/git.svg").w(20).h(20).text_color(t.foreground), "Commit graph, staging and pushes for your watched repos' clones"));
     } else if (this.stTab === "jira") {
       body = v_flex()
         .child(heading("MAX JIRA TICKETS"))

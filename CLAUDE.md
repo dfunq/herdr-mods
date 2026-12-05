@@ -2,7 +2,7 @@
 
 The README covers what's here and how users install it. This file is the handoff for changing and releasing it.
 
-**This repo is public.** Nothing committed may name a real person, company, machine, home folder, Jira site, project or ticket key, peerlink agent or space, including in commit messages and release notes. Nothing org-specific may be hardcoded: the Jira site (from the user's own twg login), project keys (the panel's link keys, shared state `link.keys`, which also scope the Sprint tab) and the default agent (shared `jira.send.agent`, else the first live agent) all come from the user's own settings. Before every push: `git grep -niE '<the names you know from this machine>'` and `git log -1 --format=%an`.
+**This repo is public.** Nothing committed may name a real person, company, machine, home folder, Jira site, project or ticket key, peerlink agent or space, including in commit messages and release notes. The one exception is the credit an outside project's license requires for code adapted from it (its copyright headers, NOTICE and license file, as in `mods/git/`): keep those exactly as that project wrote them. Nothing org-specific may be hardcoded: the Jira site (from the user's own twg login), project keys (the panel's link keys, shared state `link.keys`, which also scope the Sprint tab) and the default agent (shared `jira.send.agent`, else the first live agent) all come from the user's own settings. Before every push: `git grep -niE '<the names you know from this machine>'` and `git log -1 --format=%an`.
 
 **No ticket keys anywhere.** A tracker key (`ABC-123`) in a commit subject, PR title, branch name, release note, comment or doc names a private project. Check before every push:
 
@@ -16,6 +16,7 @@ Both must print nothing. (`ABC-123` is the made-up placeholder the panel shows; 
 ## What's in it
 
 - `mods/work/`: the **work** herdr-app mod (Jira panel, GitHub tab, Send to agent, a button that opens peerlink's web UI). It was called `jira` before 0.1.0. Kept on purpose so existing installs carry over: the `~/.herdr-jira/` data folder (`stt.py`, logs), the `enabled("jira")` integration toggle, and the `jira.*` shared-state keys. The mod's own ids (`openOverlay({mod: "work"})`, `mods/work/...` asset paths) must match the folder name. Its layout block is `work-panel`, not `work`: `work` is herdr's middle column, and reusing it broke drag-resize, so `layout.resize` targets `work-panel`.
+- `mods/git/`: the **git** mod, in the layout's `side-git` block beside the work toolbar (the work mod shows and hides it). Git parsing (`parse.js`), lane layout (`lanes.js`) and every write (`ops.js`: `perform()` checks HEAD, then runs) are pure modules tested in `tests/git-*.test.mjs` against real git in temp repos; `main.js` is the view. It adapts Apache-2.0 code: keep the copyright headers, `NOTICE` and `LICENSE.apache-2.0` in that folder.
 - `layouts/herdr-work.json`: the layout, with peerlink's `peerlink-spaces` and `peerlink-agents` panels and the `work` block.
 - `mods/work/twg.js`: every Jira call, through Atlassian's `twg` CLI and the user's own login (no tokens kept here). Only free commands, never ones that use Rovo Credits. Each command runs once: a timed-out write is never retried.
 - `_home/.herdr-jira/`: `stt.py` (dictation), copied to the user's home.

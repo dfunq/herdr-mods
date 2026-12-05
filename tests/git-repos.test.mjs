@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ghName, clones, locate, matches } from "../mods/git/repos.js";
+
+test("ghName reads https and ssh remotes", () => {
+  assert.equal(ghName("https://github.com/acme/tool.git"), "acme/tool");
+  assert.equal(ghName("git@github.com:acme/tool.git\n"), "acme/tool");
+  assert.equal(ghName("https://github.com/acme/tool"), "acme/tool");
+  assert.equal(ghName("https://gitlab.com/acme/tool.git"), null);
+  assert.equal(ghName(""), null);
+});
+
+test("clones finds .git folders two levels down and skips worktrees", async () => {
+  const tree = {
+    "/r": [{ name: "a", dir: true }, { name: "group", dir: true }, { name: "wt", dir: true }, { name: ".hidden", dir: true }],
+    "/r/a": [{ name: ".git", dir: true }, { name: "sub", dir: true }],
+    "/r/group": [{ name: "b", dir: true }],
+    "/r/group/b": [{ name: ".git", dir: true }],
+    "/r/wt": [{ name: ".git", dir: false }],
+  };
+  const found = await clones(["/r/"], async (p) => tree[p] ?? []);
+  assert.deepEqual(found.sort(), ["/r/a", "/r/group/b"]);
+});
+
+test("locate maps names to every clone, shortest first", async () => {
+  const urls = { "/r/long/tool": "https://github.com/Acme/Tool.git", "/r/tool": "git@github.com:acme/tool.git", "/r/x": "" };
+  const m = await locate(Object.keys(urls), async (p) => urls[p]);
+  assert.deepEqual(m.get("acme/tool"), ["/r/tool", "/r/long/tool"]);
+  assert.equal(m.size, 1);
+});
+
+test("matches filters by every word", () => {
+  const w = ["acme/tool", "acme/site", "other/tool"];
+  assert.deepEqual(matches(w, "tool"), ["acme/tool", "other/tool"]);
+  assert.deepEqual(matches(w, "acme tool"), ["acme/tool"]);
+  assert.deepEqual(matches(w, ""), w);
+});
+
+import { commitMatches, nameMatches } from "../mods/git/repos.js";
+
+test("commitMatches looks at subject, author, names and the id's start", () => {
+  const c = { sha: "abc1234def", subject: "Fix the login page", author: "Sam Doe" };
+  assert.ok(commitMatches(c, [], ""));
+  assert.ok(commitMatches(c, [], "login fix"));
+  assert.ok(commitMatches(c, [], "sam"));
+  assert.ok(commitMatches(c, ["origin/release"], "release"));
+  assert.ok(commitMatches(c, [], "abc1"));
+  assert.ok(!commitMatches(c, [], "1234"));
+  assert.ok(!commitMatches(c, [], "login signup"));
+});
+
+test("nameMatches needs every word", () => {
+  assert.ok(nameMatches("feature/login-page", "login feat"));
+  assert.ok(!nameMatches("feature/login-page", "signup"));
+  assert.ok(nameMatches("x", ""));
+});
