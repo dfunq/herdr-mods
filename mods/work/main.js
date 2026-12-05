@@ -861,11 +861,12 @@ export default class Jira extends View {
   }
 
   // Status filter: an All button plus a dropdown checklist (one or many statuses).
-  pills(all) {
+  // The filter controls (All, Status, Order, Group, List | Board). inline: { bar, menu } for the board's one-row toolbar.
+  pills(all, inline = false) {
     const t = theme(), on = this.picked();
     const chosen = all.filter(g => on.has(g.name)), none = !chosen.length;
     const summary = none ? "Status" : chosen.length === 1 ? chosen[0].name : `${chosen.length} statuses`;
-    const bar = h_flex().gap(6).px(10).pb(6).items_center()
+    const bar = (inline ? h_flex().flex_none().gap(6).items_center() : h_flex().gap(6).px(10).pb(6).items_center())
       .child(h_flex().id("f-all").px(10).h(26).items_center().rounded(6).border(1).text_size(11.5)
         .border_color(none ? t.accent : t.border).when(none, el => el.bg(t.selected))
         .text_color(none ? t.foreground : t.muted).hover(s => s.bg(t.hover))
@@ -881,9 +882,10 @@ export default class Jira extends View {
       .child(this.orderButton())
       .when(!this.board(), el => el.child(this.groupButton()))
       .when(!this.boardTab, el => el.child(this.layoutSwitch()));
-    if (this.omenu) return v_flex().child(bar).child(this.orderMenu());
-    if (this.gmenu && !this.board()) return v_flex().child(bar).child(this.groupMenu());
-    if (!this.menu) return bar;
+    const out = menu => inline ? { bar, menu } : menu ? v_flex().child(bar).child(menu) : bar;
+    if (this.omenu) return out(this.orderMenu());
+    if (this.gmenu && !this.board()) return out(this.groupMenu());
+    if (!this.menu) return out(null);
     const item = g => {
       const sel = on.has(g.name);
       return h_flex().id(`f-${g.name}`).px(8).py(5).gap(8).items_center().rounded(5).hover(s => s.bg(t.hover))
@@ -895,8 +897,8 @@ export default class Jira extends View {
         .child(div().flex_1().text_size(12).child(g.name))
         .child(div().text_size(11).text_color(t.dim).child(String(g.items.length)));
     };
-    return v_flex().child(bar).child(
-      v_flex().mx(10).mb(8).p(4).rounded(8).border(1).border_color(t.border).bg(t.popover)
+    return out(
+      v_flex().mx(10).mb(8).p(4).w(280).rounded(8).border(1).border_color(t.border).bg(t.popover)
         .children(all.map(item))
         .child(h_flex().px(8).pt(6).pb(2).mt(2).gap(12).border_t(1).border_color(t.border).text_size(11.5)
           .child(div().id("f-clear").text_color(t.muted).hover(s => s.text_color(t.foreground))
@@ -1151,6 +1153,9 @@ export default class Jira extends View {
 
   jiraPanel() {
     const t = theme();
+    // A wide board puts its filter controls on the search row, to the right of the JQL box.
+    const wide = this.board() && (this.size?.width ?? 0) >= 900;
+    const tools = wide && !this.error && this.issues.length > 0 ? this.pills(this.groups(), true) : null;
     const at = this.at ? `${this.at.getHours()}:${String(this.at.getMinutes()).padStart(2, "0")}` : "";
     return v_flex().flex_1().min_w(0).h_full()
       .child(h_flex().px(10).h(42).gap(4).items_center().border_b(1).border_color(t.border)
@@ -1163,8 +1168,8 @@ export default class Jira extends View {
         .child(div().text_size(10.5).text_color(this.warn && !this.loading ? t.blocked : t.dim).child(this.loading ? "…" : this.warn ? `! ${at}` : at))
         .when(this.board() && !this.boardTab, el => el.child(this.icon("open-tab", "⤢", () => this.openBoardTab(), { size: 15 })))
         .child(this.icon("refresh", "↻", cx => this.load(cx), { size: 17 })))
-      .child(h_flex().px(10).py(6).on_key_down((e, cx) => this.searchKey(e, cx)).child(
-        h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
+      .child(h_flex().px(10).py(6).items_center().on_key_down((e, cx) => this.searchKey(e, cx)).child(
+        h_flex().flex_1().when(wide, el => el.max_w(420).min_w(200)).h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground))
           .when(!!this.hasText || !!this.query, el => el.child(div().id("q-clear").w(20).h(20).flex_none().flex().items_center().justify_center()
             .rounded(10).text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -1182,14 +1187,17 @@ export default class Jira extends View {
           .border_color(this.cheat ? t.accent : t.input).when(!!this.cheat, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
           .text_size(13).font_semibold().text_color(this.cheat ? t.accent : t.muted)
           .on_click((_e, cx) => { this.cheat = !this.cheat; this.fmenu = false; cx.notify(); })
-          .child("?")))
+          .child("?"))
+        .when(!!tools, el => el.child(div().w(20).flex_none()).child(tools.bar)))
       .when(!!this.jqlErr, el => el.child(h_flex().mx(10).mb(6).px(8).py(5).gap(6).rounded(6).border(1).border_color(t.blocked)
         .child(div().flex_none().text_size(11).font_semibold().text_color(t.blocked).child("JQL"))
         .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.foreground).child(this.jqlErr))))
       .when(!!this.sugg?.items.length, el => el.child(this.suggestions()))
       .when(!!this.cheat, el => el.child(this.cheats()))
       .when(!!this.fmenu, el => el.child(this.filterMenu()))
-      .when(!this.error && this.issues.length > 0, el => el.child(this.pills(this.groups())))
+      // Under the controls: the JQL box (420) + its two buttons and gaps (68) + the space (20), less the menu's own margin.
+      .when(!!tools?.menu, el => el.child(div().pl(498).child(tools.menu)))
+      .when(!tools && !this.error && this.issues.length > 0, el => el.child(this.pills(this.groups())))
       .child(this.board() && !this.error && this.issues.length
         ? div().flex_1().min_h(0).child(this.boardBody())
         : div().flex_1().id("list").overflow_y_scrollbar().child(this.body()));
