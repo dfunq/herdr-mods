@@ -200,6 +200,25 @@ test("a merge under way refuses writes", async () => {
   ok(repo, "merge", "--abort");
 });
 
+test("a REBASE_HEAD left behind by a finished rebase doesn't block writes", async () => {
+  const gitDir = ok(repo, "rev-parse", "--absolute-git-dir").trim();
+  writeFileSync(join(gitDir, "REBASE_HEAD"), ok(repo, "rev-parse", "HEAD"));
+  put(repo, "b.txt", "after a rebase\n");
+  const r = await perform({ op: "commit", message: "after", all: true, expect: head(repo) }, gitIn(repo));
+  assert.equal(r.error, undefined, r.error);
+  ok(repo, "update-ref", "-d", "REBASE_HEAD");
+});
+
+test("a rebase stopped on a conflict refuses writes", async () => {
+  ok(repo, "switch", "-q", "-c", "onto");
+  put(repo, "b.txt", "onto side\n"); ok(repo, "commit", "-q", "-am", "onto side");
+  ok(repo, "switch", "-q", "main");
+  put(repo, "b.txt", "main again\n"); ok(repo, "commit", "-q", "-am", "main again");
+  assert.notEqual(sh(repo, "rebase", "onto").code, 0);
+  assert.match((await perform({ op: "commit", message: "x", all: true, expect: head(repo) }, gitIn(repo))).error, /rebase is under way/);
+  ok(repo, "rebase", "--abort");
+});
+
 test("diff rows are numbered on both sides", () => {
   const rows = P.diffRows("diff --git a/x b/x\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n");
   assert.deepEqual(rows.map((r) => [r.kind, r.old, r.now]), [["@", undefined, undefined], [" ", 1, 1], ["-", 2, undefined], ["+", undefined, 2]]);

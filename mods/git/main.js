@@ -161,6 +161,12 @@ export default class Git extends View {
       const list = (p) => fs.readdir(p, { withFileTypes: true }).then((es) => es.map((e) => ({ name: e.name, dir: e.isDirectory() }))).catch(() => []);
       const found = await clones(roots, list, 2, 600, (p) => (fs.realpath ? fs.realpath(p) : Promise.resolve(/^\/Users\/|\\/.test(h) ? p.toLowerCase() : p)));
       this.clonesAt = await locate(found, (p) => exec("git", ["-C", p, "remote", "get-url", "origin"]).then((r) => (r.code === 0 ? r.stdout : "")));
+      // Each clone's branch, from its HEAD file, for the menu's rows.
+      this.cloneBranch = new Map(await Promise.all(found.map(async (p) => {
+        const head = await readTextFile(`${p}/.git/HEAD`).catch(() => "");
+        const m = String(head ?? "").match(/^ref: refs\/heads\/(.+)/);
+        return [p, m ? m[1].trim() : head ? "detached" : ""];
+      })));
       cx.notify();
     });
   }
@@ -188,13 +194,15 @@ export default class Git extends View {
     if (!watched.length) list.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).whitespace_normal().child("No watched repos: choose some in the work panel's GitHub settings."));
     else if (!rows.length) list.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).child("No match"));
     for (const name of rows) {
-      const paths = this.clonesAt?.get(name.toLowerCase()) ?? [];
+      // A clone inside one of this computer's space folders comes first: it's the one its agents work in.
+      const inSpace = (p) => spaces().some((sp) => !sp.machine && sp.folder && sp.folder !== home() && (p + "/").toLowerCase().startsWith(sp.folder.replace(/\\/g, "/").replace(/\/*$/, "/").toLowerCase()));
+      const paths = [...(this.clonesAt?.get(name.toLowerCase()) ?? [])].sort((a, b) => inSpace(b) - inSpace(a));
       if (!paths.length) {
         list.child(row(`git-pick-${name}`, name, this.clonesAt ? "Not cloned on this computer" : "Looking for it…", false, true, null));
         continue;
       }
       // One row per clone: the same repo can be checked out in several folders.
-      paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home().replace(/\\/g, "/"), "~"),
+      paths.forEach((path, i) => list.child(row(`git-pick-${name}-${i}`, name, path.replace(home().replace(/\\/g, "/"), "~") + (this.cloneBranch?.get(path) ? ` · ${this.cloneBranch.get(path)}` : ""),
         this.repoPick?.name === name && this.repoPick?.path === path, false, (cx) => this.choose({ name, path }, cx))));
     }
     // The open menu covers the panel: its list scrolls, the graph or refs behind it don't.
@@ -789,6 +797,9 @@ export default class Git extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(this.repoPick || this.root ? t.foreground : t.muted)
             .child(this.repoPick?.name ?? (this.root ? base(this.root) : "Choose a repo")))
           .when(!this.repoPick && Boolean(this.root), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child("focused terminal")))
+          // Which clone: the same repo can be checked out in several folders, each on its own branch.
+          .when(Boolean(this.repoPick?.path), (e) => e.child(div().flex_shrink(1).min_w(0).max_w(180).truncate().text_size(10.5).text_color(t.dim)
+            .child(this.repoPick.path.replace(home().replace(/\\/g, "/"), "~"))))
           .child(svg(ICON("chevron-down")).size(12).flex_none().text_color(t.dim))))
       .child(h_flex().px(10).pt(4).pb(2).flex_none().child(
         h_flex().flex_1().h(28).px(8).gap(6).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()

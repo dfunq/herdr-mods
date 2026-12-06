@@ -70,6 +70,9 @@ export function plan(r) {
 
 // Git's own names for an operation left half done.
 export const UNDER_WAY = [["MERGE_HEAD", "A merge"], ["REBASE_HEAD", "A rebase"], ["CHERRY_PICK_HEAD", "A cherry-pick"], ["REVERT_HEAD", "A revert"]];
+// How each is read. A finished rebase can leave REBASE_HEAD behind, so a rebase is asked of git itself: it answers
+// only while its rebase-merge or rebase-apply folder is there ("No rebase in progress?" otherwise).
+const UNDER_WAY_ARGS = { REBASE_HEAD: ["rebase", "--show-current-patch"] };
 
 // What has to be read just before a request runs: [{ key, args }]. Each is a git read whose
 // stdout (exit code 0) or absence (non-zero) is `seen[key]`.
@@ -78,7 +81,7 @@ export function checks(r) {
   const out = [
     { key: "symbolic", args: ["symbolic-ref", "-q", "HEAD"] },
     { key: "oid", args: ["rev-parse", "-q", "--verify", "HEAD"] },
-    ...UNDER_WAY.map(([name]) => ({ key: name, args: ["rev-parse", "-q", "--verify", name] })),
+    ...UNDER_WAY.map(([name]) => ({ key: name, args: UNDER_WAY_ARGS[name] ?? ["rev-parse", "-q", "--verify", name] })),
   ];
   for (const [name] of r.expect?.refs ?? []) out.push({ key: `ref:${name}`, args: ["rev-parse", "-q", "--verify", name] });
   // Staging or committing everything would commit the conflict markers a stash left behind.

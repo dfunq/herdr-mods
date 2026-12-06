@@ -3,6 +3,8 @@
 //   jira workitem query | get | transitions query | transition | comment create
 // Results are turned into Jira REST's shape ({ key, fields, renderedFields }) so the panel reads them as before.
 import { exec, home, window } from "herdr";
+// Windows? window() can be null (a pane, or before the window is up), so the home folder's form decides then.
+export const onWindows = () => { try { const p = window()?.platform; if (p) return p === "windows"; } catch {} return /^[a-z]:[\\/]|\\/i.test(home() || ""); };
 
 // Errors the panel shows its own screen for.
 export const NO_TWG = "no-twg", NO_LOGIN = "no-login", TIMEOUT = "twg-timeout";
@@ -11,7 +13,7 @@ export const WRITE_MS = 60000;
 
 // herdr-app starts programs with the login shell's PATH, but twg's installer puts it in a folder
 // a profile may not list yet: try PATH first, then the installer's own folder.
-const candidates = () => window().platform === "windows"
+const candidates = () => onWindows()
   ? ["twg", `${home()}\\AppData\\Local\\Programs\\twg\\bin\\twg.exe`, `${home()}\\AppData\\Local\\Programs\\twg-msi\\twg.exe`]
   : ["twg", `${home()}/.local/bin/twg`];
 let bin = null;
