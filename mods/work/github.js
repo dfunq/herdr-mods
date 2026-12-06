@@ -17,19 +17,30 @@ export const openUrl = url => {
 export const shown = () => { try { return window()?.visible !== false; } catch { return true; } };
 // peerlink labels each agent's terminal with the agent's id (a3); its name comes from ~/.peerlink/agents.json.
 let agentNames = {};
+// Every live peerlink agent's terminal, by address, as peerlink writes it to ~/.peerlink/herdr-tree.json: this has the
+// agents you started yourself in a herdr tab too, which carry no peerlink label.
+let treeNames = {};
 export const loadAgentNames = async cx => {
   try {
     const d = JSON.parse(await readTextFile(`${home()}/.peerlink/agents.json`) || "{}");
     agentNames = Object.fromEntries((d.agents || []).filter(a => a.id && a.name).map(a => [a.id, a.name]));
-    cx?.notify();
   } catch {}
+  try {
+    const t = JSON.parse(await readTextFile(`${home()}/.peerlink/herdr-tree.json`) || "{}");
+    treeNames = t && typeof t.names === "object" && t.names ? t.names : {};
+  } catch {}
+  cx?.notify();
 };
 // An agent's name, given its name or its id.
 export const agentName = v => agentNames[v] || v;
-export const liveAgents = () => terminals()
-  .filter(k => k.state === "live" && k.labels?.["peerlink.agent"])
-  .map(k => ({ name: agentName(k.labels["peerlink.agent"]), address: k.address, status: typeof k.status === "string" ? k.status : (k.status?.state || "") }))
-  .sort((a, b) => a.name.localeCompare(b.name));
+export const liveAgents = () => {
+  const seen = new Set();
+  return terminals()
+    .filter(k => k.state === "live" && (k.labels?.["peerlink.agent"] || treeNames[k.address]))
+    .map(k => ({ name: k.labels?.["peerlink.agent"] ? agentName(k.labels["peerlink.agent"]) : treeNames[k.address], address: k.address, status: typeof k.status === "string" ? k.status : (k.status?.state || "") }))
+    .filter(a => a.name && !seen.has(a.address) && seen.add(a.address))
+    .sort((a, b) => a.name.localeCompare(b.name));
+};
 const ago = iso => {
   const m = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
   return m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
