@@ -5,14 +5,16 @@
 //   pauses or resumes the microphone, or cancels what's waiting to be sent. It never switches Voice on: that is done
 //   in peerlink's web UI only.
 // - the line ({"line": true}), just above the status bar, hidden until there's something to say:
-//   "heard: “…” · sending to … in 2s · Esc cancels", then what happened. While something waits to be sent it holds
-//   the keyboard, so Esc cancels it; any other key goes on to the terminal you were in, and focus goes back there.
+//   "heard: “…” · sending to … in 2s · Esc cancels", then what happened. While something waits to be sent, and a
+//   terminal had the keyboard, it holds the keyboard once, so Esc cancels it; any other key goes on to that terminal
+//   and focus goes back there. A cmd or ctrl shortcut is never typed into the terminal: focus goes back and the app
+//   gets it. With a file, a board or a form in focus it never takes the keyboard (the chip and the palette cancel).
 //
 // The state comes from ~/.peerlink/voice.json, which the peerlink daemon writes; actions run the peerlink command.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { props, run, theme, focused, panes, home, exec, readTextFile, notify, checking, window, nextCommand } from "herdr";
-import { parse, chip, line, focusTarget, RESULT_S } from "./state.js";
+import { parse, chip, line, focusTarget, holdStep, keyStep, RESULT_S } from "./state.js";
 
 const LINE_BLOCK = "voice-status";
 const statePath = () => `${home()}/.peerlink/voice.json`;
@@ -26,6 +28,7 @@ export default class Voice extends View {
     this.v = {};
     this.shown = null; // the chip: whether it last showed the line block
     this.held = null; // the line: {id, pane, terminal} while it holds the keyboard
+    this.released = null; // the line: the id it last gave the keyboard back for, never taken again
     this.handle = cx.focus_handle();
     if (checking()) return;
     this.read(cx);
@@ -99,35 +102,39 @@ export default class Voice extends View {
         .child(div().min_w(0).truncate().child(c.label)));
   }
 
-  // While something waits to be sent, the line holds the keyboard, so Esc reaches it and not the agent.
+  // While something waits to be sent, the line holds the keyboard, so Esc reaches it and not the agent (holdStep).
   hold(l) {
-    if (l?.wantsKeys && this.held?.id !== l.id) {
-      const f = focused();
-      this.held = { id: l.id, pane: f?.pane || null, terminal: f?.terminal || null };
-      this.handle.focus();
-    } else if (!l?.wantsKeys && this.held) {
-      this.giveBack();
-    }
+    const step = holdStep({ held: this.held, released: this.released }, l, l?.wantsKeys && !this.held ? focused() : null);
+    this.held = step.held;
+    this.released = step.released;
+    if (step.action === "grab") this.handle.focus();
+    else if (step.action === "release") this.refocus(step.to);
   }
 
   giveBack() {
     const h = this.held;
+    if (!h) return;
     this.held = null;
-    if (h?.pane) run("pane.focus", { pane: h.pane });
-    else if (h?.terminal) run("pane.focus", { terminal: h.terminal });
+    this.released = h.id;
+    this.refocus(h);
   }
 
+  // Back to the terminal it was taken from, only while the line still has the keyboard: if you clicked somewhere
+  // else meanwhile, focus stays there.
+  refocus(h) {
+    if (!h || !this.handle.is_focused()) return;
+    if (h.pane) run("pane.focus", { pane: h.pane });
+    else if (h.terminal) run("pane.focus", { terminal: h.terminal });
+  }
+
+  // keyStep: true when the line used the key (the event stops here).
   key(e) {
-    if (!this.held) return;
-    const h = this.held;
-    if (e.key === "escape") {
-      peerlink("cancel");
-      this.giveBack();
-      return;
-    }
-    // Anything else was meant for the terminal: hand it on and go back there.
+    const step = keyStep(this.held, e);
+    if (step.action === "pass") return false;
+    if (step.action === "cancel") peerlink("cancel");
     this.giveBack();
-    if (h.terminal) run("terminal.send_key", { keys: e.keystroke, terminal: h.terminal });
+    if (step.action === "forward") run("terminal.send_key", { keys: step.keys, terminal: step.terminal });
+    return step.action !== "release";
   }
 
   renderLine() {
@@ -136,7 +143,7 @@ export default class Voice extends View {
     const color = !l ? t.muted : l.kind === "warn" ? t.blocked : l.kind === "ok" ? t.done : l.kind === "pending" ? t.foreground : t.muted;
     return h_flex().id("voice-line").size_full().px(12).gap(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
       .track_focus(this.handle)
-      .on_key_down((e, cx) => { cx.stop_propagation(); this.key(e); cx.notify(); })
+      .on_key_down((e, cx) => { if (this.key(e)) cx.stop_propagation(); cx.notify(); })
       .text_size(12).text_color(color)
       .child(svg("mods/voice/icons/mic.svg").w(13).h(13).flex_none().text_color(l?.kind === "pending" ? t.accent : t.muted))
       .child(div().min_w(0).flex_1().truncate().child(l ? l.text : ""))

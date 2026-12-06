@@ -60,3 +60,35 @@ export function line(v, now) {
   }
   return null;
 }
+
+// The line's hold on the keyboard while something waits to be sent, as a step from its state {held, released}:
+// held is {id, pane, terminal} while it has the keyboard; released is the id it last gave back, never taken again
+// (the 250 ms reads keep rendering the same pending line). It takes the keyboard only from a terminal, so it always
+// has somewhere to give keys and focus back; with a file, a board or a form in focus it leaves the keyboard alone.
+// Returns {held, released, action}: "grab", "release" (give focus back to `to`) or "none".
+export function holdStep(s, l, f) {
+  const held = s?.held || null, released = s?.released ?? null;
+  if (l?.wantsKeys) {
+    if (held) return { held: held.id === l.id ? held : { ...held, id: l.id }, released, action: "none" };
+    if (released === l.id || !f?.terminal) return { held: null, released, action: "none" };
+    return { held: { id: l.id, pane: f.pane || null, terminal: f.terminal }, released, action: "grab" };
+  }
+  if (held) return { held: null, released: held.id, action: "release", to: held };
+  return { held: null, released, action: "none" };
+}
+
+// An app shortcut: cmd (the platform key) or ctrl held. Never typed into the terminal; left to the app's keymap.
+export function isShortcut(e) {
+  const m = e?.modifiers || {};
+  return Boolean(m.platform || m.control);
+}
+
+// A key pressed while the line holds the keyboard: {action, keys?, terminal?}.
+// "pass": not held, leave the event alone. "cancel": Esc drops what's waiting. "release": give focus back and let
+// the event go on to the app (a cmd/ctrl shortcut). "forward": give focus back and type the key into the terminal.
+export function keyStep(held, e) {
+  if (!held) return { action: "pass" };
+  if (e?.key === "escape" && !isShortcut(e) && !e?.modifiers?.alt && !e?.modifiers?.shift) return { action: "cancel" };
+  if (isShortcut(e) || !held.terminal) return { action: "release" };
+  return { action: "forward", keys: e.keystroke, terminal: held.terminal };
+}
