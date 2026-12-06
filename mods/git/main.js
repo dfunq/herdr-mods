@@ -815,7 +815,8 @@ export default class Git extends View {
       const done = recall(`dock.${p.dock.id}`);
       store(`dock.${p.dock.id}`, "1");
       const me = panes().find((x) => x.focused && x.mod === MOD);
-      if (!done && me && w - p.dock.width > 40) { run("pane.resize", { direction: "right", pane: me.pane, px: Math.round(w - p.dock.width) }); return; }
+      // Docked on the right: its left border moves right to narrow it, left to widen it, to the width asked for.
+      if (!done && me && Math.abs(w - p.dock.width) > 4) { const d = w - p.dock.width; run("pane.resize", { direction: d > 0 ? "right" : "left", pane: me.pane, px: Math.round(Math.abs(d)) }); return; }
     }
     this.widthTimer?.cancel();
     this.widthTimer = cx.timer.after(600, () => { if (Math.abs((Number(shared("work.pane.width")) || 0) - w) > 4) setShared("work.pane.width", Math.round(w)); });
