@@ -1,23 +1,59 @@
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
-// switch, right-click for its menu, drag to reorder.
+// switch, right-click for its menu, drag to reorder. Dropping a space on the middle of
+// another's row nests it there (the row's top and bottom edges still reorder): peerlink
+// keeps the nesting, so the list asks it (shared key peerlink.nest) and draws what it says.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home } from "herdr";
 // peerlink: nest as peerlink does (the tree comes from the file the peerlink daemon writes).
-let peerlinkTree = { parents: {}, agents: {} }, peerlinkRead = 0;
+let peerlinkTree = { parents: {}, agents: {} }, peerlinkRead = 0, peerlinkText = "", peerlinkDirty = false;
 function peerlinkLoad() {
   if (Date.now() - peerlinkRead < 3000) return;
   peerlinkRead = Date.now();
   readTextFile(`${home()}/.peerlink/herdr-tree.json`).then((t) => {
-    try { const got = JSON.parse(t || "{}"); if (got && typeof got === "object") peerlinkTree = got; } catch (e) {}
+    if (t === peerlinkText) return;
+    peerlinkText = t;
+    try { const got = JSON.parse(t || "{}"); if (got && typeof got === "object") { peerlinkTree = got; peerlinkDirty = true; } } catch (e) {}
   }, () => {});
 }
+// Nesting asked for here and not yet answered: {space id: {parent, at}}. peerlink reads the shared key
+// (herdr-app saves it to shared.json), applies what its rules allow and writes the tree file back. Until
+// then (a few seconds) the list shows the request, then whatever peerlink decided.
+const NEST_KEY = "peerlink.nest", NEST_SHOW_MS = 6000;
+export function askNest(id, parent) {
+  const now = Date.now();
+  const kept = Object.fromEntries(Object.entries(shared(NEST_KEY) ?? {}).filter(([, r]) => now - (r?.at ?? 0) < 60000));
+  setShared(NEST_KEY, { ...kept, [id]: { parent: parent ?? null, at: now } });
+  peerlinkRead = 0;
+}
+function peerlinkPending() {
+  const now = Date.now();
+  return Object.entries(shared(NEST_KEY) ?? {}).filter(([, r]) => now - (r?.at ?? 0) < NEST_SHOW_MS);
+}
+// Space id -> parent space id, as peerlink says, with requests still waiting for its answer on top.
+export function peerlinkParents() {
+  const parents = { ...(peerlinkTree.parents || {}) };
+  for (const [id, r] of peerlinkPending()) {
+    if (r.parent) parents[id] = r.parent;
+    else delete parents[id];
+  }
+  return parents;
+}
+// Whether `id` sits inside `top` at any depth.
+export function nestedIn(id, top, parents = peerlinkParents()) {
+  for (let p = parents[id], seen = new Set([id]); p && !seen.has(p); p = parents[p]) {
+    if (p === top) return true;
+    seen.add(p);
+  }
+  return false;
+}
 function peerlinkNest(out) {
+  if (peerlinkPending().some(([, r]) => r.at > peerlinkRead)) peerlinkRead = 0;
   peerlinkLoad();
-  const parents = peerlinkTree.parents || {};
+  const parents = peerlinkParents();
   const groups = [];
   for (const r of out) (r.tree && groups.length ? groups[groups.length - 1] : groups[groups.push([]) - 1]).push(r);
   const at = new Map(groups.map((g) => [g[0].w.id, g]));
@@ -130,6 +166,7 @@ export default class Spaces extends View {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.zone = null; // while dragging over a row: "nest" (its middle) or "edge" (reorder)
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
@@ -143,6 +180,17 @@ export default class Spaces extends View {
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
+    // peerlink's tree file: redraw when it changes, and when a request stops being shown.
+    this.pendingKey = "";
+    cx.timer.every(1000, (cx) => {
+      peerlinkLoad();
+      const key = peerlinkPending().map(([id]) => id).join();
+      if (peerlinkDirty || key !== this.pendingKey) {
+        peerlinkDirty = false;
+        this.pendingKey = key;
+        cx.notify();
+      }
+    });
   }
 
   checkNew(cx) {
@@ -339,7 +387,8 @@ export default class Spaces extends View {
 
   menu(w) {
     // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
+    // Herdr's space items plus peerlink's nesting ones (mods/peerlink-space-menu).
+    openOverlay({ mod: "peerlink-space-menu", kind: "popup", width: 220, height: 320, props: { tab: "space", target: { id: w.id } } });
   }
 
   orderingDue(now) {
@@ -517,29 +566,40 @@ export default class Spaces extends View {
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
-      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
+      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id && this.zone !== "nest", (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
           .when(fromIndex < i, line => line.bottom(0))
           .when(fromIndex > i, line => line.top(0)),
       ))
+      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id && this.zone === "nest", (el) => el.child(
+        div().absolute().left(0).right(0).top(0).bottom(0).rounded(8).border_1().border_color(t.accent)))
       .on_mouse_down("left", () => {
         this.pressed = w.id;
         this.over = w.id;
+        this.zone = null;
       })
-      .on_mouse_move((_e, cx) => {
+      .on_mouse_move((e, cx) => {
         const source = spaces().find(s => s.id === this.pressed);
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
-        if (this.pressed !== null && this.over !== over) {
+        // The middle of a row nests the dragged space in it; its top and bottom edges reorder. Not into a space
+        // nested in the dragged one: that would be a loop.
+        const h = e.bounds?.height || 0, y = e.local_position?.y ?? h / 2;
+        const zone = over && over !== this.pressed && h && y > h * 0.3 && y < h * 0.7 && !nestedIn(w.id, this.pressed) ? "nest" : "edge";
+        if (this.pressed !== null && (this.over !== over || this.zone !== zone)) {
           this.over = over;
+          this.zone = zone;
           cx.notify();
         }
       })
       .on_mouse_up("left", (_e, cx) => {
         const from = this.pressed;
         const over = this.over;
+        const zone = this.zone;
         this.pressed = null;
         this.over = null;
-        if (from !== null && over === w.id && from !== w.id) {
+        this.zone = null;
+        if (from !== null && over === w.id && from !== w.id && zone === "nest") askNest(from, w.id);
+        else if (from !== null && over === w.id && from !== w.id) {
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) run("space.select", { id: w.id });

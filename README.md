@@ -122,6 +122,10 @@ Turn the panel off under the work panel's Settings › Integrations.
 ## Upgrading: the right bar under the header
 The header now spans the window's full width, and the work toolbar, the Jira and GitHub panel and the git panel sit below it, between the header and the status row (on Windows the window buttons in the header no longer sit beside the side panel). An existing `herdr-work` layout gets a new row, `work-main`, under the header, and the steps move the terminals' `work-body`, `side-git` and `work-panel` into it. Install herdr mods does this (see [Upgrading layouts](#upgrading-layouts)) with a peerlink whose installer knows the `move` step; a block you had already moved somewhere else stays where it is. It also adds the **Tools open in** setting.
 
+## Nesting spaces (0.9.5, with peerlink's herdr_first)
+
+In the Spaces list, drop a space on the middle of another space's row to nest it there; the top and bottom edges of a row still reorder. Right-click a space for **Nest under…** and **Move to top level** (and **More** for Herdr's own space items). peerlink keeps the nesting and the list draws what peerlink says, so a nesting made in peerlink's web UI shows here within a few seconds and the other way round. peerlink only lets herdr move spaces herdr made: a space with a lead, one set in the web UI or a `.peerlink` file, or one a named agent sits in stays where it is, and spaces on different machines can't nest. It needs a peerlink with herdr nesting (it reads the shared key `peerlink.nest`); an older peerlink ignores the requests.
+
 ## Upgrading layouts
 A layout you have is yours: herdr-app saves your arrangement into it, so Install herdr mods never replaces it. Instead, `layouts/upgrades.json` lists named steps per layout, and peerlink's Install herdr mods applies each step you haven't had yet, after backing the layout up. Steps are data, never code:
 - `insert` adds a block under `parent`, `before` or `after` a sibling, only if no block with its id exists anywhere, so a block you moved stays where you put it.
