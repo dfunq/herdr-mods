@@ -162,6 +162,42 @@
             }
           ]
         }
+      },
+      {
+        "name": "voice: chip",
+        "op": "insert",
+        "parent": "header",
+        "after": "view-switch",
+        "block": {
+          "id": "voice-chip",
+          "type": "block",
+          "content": {
+            "mod": "voice"
+          },
+          "size": {
+            "px": 170
+          }
+        }
+      },
+      {
+        "name": "voice: line",
+        "op": "insert",
+        "parent": "work",
+        "before": "status",
+        "block": {
+          "id": "voice-status",
+          "type": "block",
+          "content": {
+            "mod": "voice",
+            "props": {
+              "line": true
+            }
+          },
+          "size": {
+            "px": 26
+          },
+          "hidden": true
+        }
       }
     ]
   }
