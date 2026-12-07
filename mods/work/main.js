@@ -6,6 +6,7 @@ import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } 
 import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./board.js";
 import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
 import { search, getIssue, onWindows, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
+import { runPeerlink } from "./peerlink.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused, layoutOptions } from "herdr";
 
 const STRIP = 48;
@@ -36,14 +37,8 @@ const GROUPINGS = { status: "status", assignee: "assignee", epic: "epic" };
 const EPIC = "#9F8FEF";
 const TWG_DOCS = "https://developer.atlassian.com/cloud/twg-cli/getting-started/installation/";
 // peerlink's web UI, with its own sign-in: peerlink asks on screen, then the browser opens signed in.
-// ~/.peerlink/launch.json (written by peerlink) names its Python and daemon; else the launcher.
-async function openPeerlink() {
-  let conf = null;
-  try { conf = JSON.parse(await readTextFile(`${home()}/.peerlink/launch.json`)); } catch {}
-  const r = await (conf ? exec(conf.python, [conf.daemon, "web"], { timeout: 120000 })
-    : exec(`${home()}/.peerlink/bin/peerlink`, ["web"], { timeout: 120000 })).catch(e => ({ code: 1, stderr: String(e) }));
-  if (r.code !== 0) notify({ title: "peerlink", body: (r.stderr || r.stdout || "").trim().split("\n").pop() || "Couldn't open peerlink", level: "warning" });
-}
+// mods/work/peerlink.js runs it: launch.json's Python and daemon, else the launcher (peerlink.cmd on Windows).
+const openPeerlink = () => runPeerlink({ exec, readTextFile, notify, home, windows: onWindows }, ["web"], { timeout: 120000 });
 // A twg failure as the panel words it: the two sign-in states get their own screen.
 const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg login in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)."
   : m === TIMEOUT ? "twg didn't answer in time." : m; };
