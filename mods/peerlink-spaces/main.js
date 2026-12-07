@@ -7,7 +7,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home, appHome, checking, notify, nextCommand, updates } from "herdr";
+import { VERSION } from "./version.js";
+import { STAMP, LOADED_KEY, ADOPT_MS, parseStamp, loadedFrom, header, about } from "./modsversion.js";
 // peerlink: nest as peerlink does (the tree comes from the file the peerlink daemon writes).
 let peerlinkTree = { parents: {}, agents: {} }, peerlinkRead = 0, peerlinkText = "", peerlinkDirty = false;
 function peerlinkLoad() {
@@ -185,6 +187,7 @@ export default class Spaces extends View {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    this.versions(cx);
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
@@ -200,6 +203,43 @@ export default class Spaces extends View {
         cx.notify();
       }
     });
+  }
+
+  // Which herdr mods this app loaded (this file's VERSION: herdr-app reloads it when a new version is installed) and
+  // which are installed (peerlink's stamp beside the mods). The header says when they differ; the palette's
+  // About herdr mods says both. The loaded one goes to shared state, where peerlink's web UI reads it.
+  versions(cx) {
+    this.loaded = { version: VERSION, commit: "" };
+    this.installed = null;
+    if (checking()) return;
+    const started = Date.now();
+    const read = (cx) => cx.spawn(async (cx) => {
+      const stamp = parseStamp(await readTextFile(`${appHome()}/mods/${STAMP}`).catch(() => null));
+      // The installer writes the stamp just after the files, so right after a reload it may name this version a moment late.
+      if (!this.loaded.commit && Date.now() - started < ADOPT_MS) {
+        const loaded = loadedFrom(VERSION, stamp);
+        if (loaded.commit || !this.recorded) {
+          this.loaded = loaded;
+          this.recorded = true;
+          setShared(LOADED_KEY, { ...loaded, at: Date.now() });
+        }
+      }
+      if (JSON.stringify(stamp) !== JSON.stringify(this.installed)) {
+        this.installed = stamp;
+        cx.notify();
+      }
+    });
+    read(cx);
+    cx.timer.every(10000, (cx) => read(cx));
+    cx.spawn(async (cx) => {
+      for (;;) if ((await nextCommand()) === "about") this.about();
+    });
+  }
+
+  async about() {
+    const got = await hc(["--version"]).catch(() => null);
+    const hcVersion = (got?.stdout || "").trim().replace(/^hc\s+/, "");
+    notify({ title: "About herdr mods", body: about(this.loaded, this.installed, updates()?.app?.version, hcVersion), level: "info", timeout: 15000 });
   }
 
   checkNew(cx) {
@@ -662,6 +702,7 @@ export default class Spaces extends View {
     }
     if (changed) setShared("space.colors", kept);
     const list = this.grouped(t, collapsed);
+    const note = header(this.loaded ?? { version: VERSION, commit: "" }, this.installed);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
     if (active !== this.revealed || this.activeAt !== this.revealedAt) {
@@ -672,7 +713,10 @@ export default class Spaces extends View {
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
-        .when(!collapsed, el => el.child("Spaces"))
+        .when(!collapsed, el => el.child(h_flex().min_w(0).gap(8).items_center().child(div().flex_none().child("Spaces"))
+          .child(div().id("mods-version").min_w(0).truncate().text_size(10.5)
+            .text_color(note.restart ? t.blocked : t.dim).tooltip(note.tip)
+            .on_click(() => this.about()).child(note.label))))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)

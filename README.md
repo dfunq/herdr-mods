@@ -135,6 +135,10 @@ The **voice** mod shows peerlink's dictation. Turn Voice on in peerlink's web UI
 
 It reads `~/.peerlink/voice.json` and runs `peerlink voice cancel|pause|resume` (and `peerlink web` on right-click). The palette has **Voice: cancel what's waiting to be sent** and **Voice: pause or resume the microphone**. `mods/voice/keys.json` suggests a cancel key, `ctrl-shift-x` (terminals and Claude Code don't use it): merge it into your `~/.config/herdr-app/keys.json` under `global` to use it. Install herdr mods adds both blocks to an existing `herdr-work` (steps `voice: chip` and `voice: line`); restart the herdr app to see them.
 
+## Which version is running (0.10.5, with peerlink 0.12.32)
+
+The Spaces header shows the mods version herdr has loaded ("mods 0.10.5"). When **Install herdr mods** has put a newer version in place than the one herdr is running, it says "restart herdr to load 0.10.6" instead. Click it, or pick **About herdr mods** in the palette, for the loaded and installed versions with their commits, and the herdr app and `hc` versions. Install herdr mods records what it installed in `~/.config/herdr-app/mods/peerlink-version.json`; the Spaces list records what it loaded in the shared key `herdr-mods.loaded`. peerlink's web UI shows both, beside the button, with the mods folder's own version and whether its origin has newer commits.
+
 ## Upgrading layouts
 A layout you have is yours: herdr-app saves your arrangement into it, so Install herdr mods never replaces it. Instead, `layouts/upgrades.json` lists named steps per layout, and peerlink's Install herdr mods applies each step you haven't had yet, after backing the layout up. Steps are data, never code:
 - `insert` adds a block under `parent`, `before` or `after` a sibling, only if no block with its id exists anywhere, so a block you moved stays where you put it.
@@ -147,7 +151,7 @@ Each step runs once per machine, so a block you remove after it was added stays 
 Logs are never committed (see `.gitignore`).
 
 ## Releases
-Each change goes on its own branch and merges to `main` through a pull request once it's reviewed. `main` can't be force-pushed or deleted. A release bumps `VERSION`, is tagged `vX.Y.Z` on its merge commit, and gets a GitHub release with notes. To install a release rather than the latest `main`, check out its tag in your clone before pressing **Install herdr mods**:
+Each change goes on its own branch and merges to `main` through a pull request once it's reviewed. `main` can't be force-pushed or deleted. A release bumps `VERSION` and `mods/peerlink-spaces/version.js` (a test checks they match), is tagged `vX.Y.Z` on its merge commit, and gets a GitHub release with notes. To install a release rather than the latest `main`, check out its tag in your clone before pressing **Install herdr mods**:
 ```bash
 git -C ~/Repos/herdr-mods checkout v0.1.0
 ```
