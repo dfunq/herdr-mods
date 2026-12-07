@@ -2,7 +2,7 @@
   "place": "none",
   "title": "Voice",
   "palette": [
-    { "title": "Voice: cancel what's waiting to be sent", "command": "voice.cancel", "words": "dictation mic esc" },
+    { "title": "Voice: cancel what's waiting to be sent", "command": "voice.cancel", "words": "dictation mic drop ctrl-shift-x" },
     { "title": "Voice: pause or resume the microphone", "command": "voice.toggle", "words": "dictation mic mute" }
   ]
 }
