@@ -142,7 +142,7 @@ A layout you have is yours: herdr-app saves your arrangement into it, so Install
 - `move` takes a block out of `from` and puts it under `parent`, `before` or `after` a sibling, only while it's still in `from`, so a block you moved elsewhere stays there.
 - `option` adds a layout option you don't have.
 
-Each step runs once per machine, so a block you remove after it was added stays removed. A step whose anchor block is gone is skipped with a note. Restart the herdr app to see the upgraded layout. A layout change that existing users need goes into `upgrades.json` as a new step, with the same block in the layout file; `node --test tests/` checks that they match.
+Each step runs once per machine, so a block you remove after it was added stays removed. A step whose anchor block is gone is skipped with a note. Restart the herdr app to see the upgraded layout. A layout from before 0.3.0, which never got the bottom system monitor or the 0.7.0 header and view by hand, is brought up to date too (the `old-layout:` steps): before 0.10.4 its upgraded copy named a `sysmon` block it didn't have, and herdr-app refused the whole layout, so the mods seemed not to install. A layout change that existing users need goes into `upgrades.json` as a new step, with the same block in the layout file; `node --test tests/` checks that they match.
 
 Logs are never committed (see `.gitignore`).
 
