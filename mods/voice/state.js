@@ -69,7 +69,7 @@ export function line(v, now) {
   }
   const q = (v.queued || [])[0];
   if (q) return { id: `q${q.terminal}`, kind: "pending", cancels: true,
-                  text: `queued for ${q.to} (busy): “${q.text}” · sent once it can take it · click to drop` };
+                  text: `queued for ${q.to} until it's free to type into: “${q.text}” · click to drop` };
   const last = v.last;
   if (last && now - (last.at || 0) < RESULT_S) {
     const id = `l${last.at}`;

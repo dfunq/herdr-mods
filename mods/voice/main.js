@@ -8,7 +8,7 @@
 //   microphone, or drops what's waiting to be sent. A right-click opens peerlink's web UI, where Voice, the
 //   microphone and the timings are set: the chip never switches anything on.
 // - the line ({"line": true}), just above the status bar, hidden until there's something to say:
-//   "heard: “…” · sending to … in 2s · say cancel or click to drop", "queued for … (busy)", what happened, or the
+//   "heard: “…” · sending to … in 2s · say cancel or click to drop", "queued for … until it's free to type into", what happened, or the
 //   microphone warning. It never takes the keyboard: Esc, ctrl-c and every other key stay the agent's. Click it to
 //   drop what's waiting, or bind a key to work.voice-cancel (mods/voice/keys.json suggests ctrl-shift-x). The palette's
 //   Voice commands go to the work toolbar; a chip, where there still is one, also answers voice.cancel and voice.toggle.

@@ -46,6 +46,7 @@ test("the line counts down while something waits, says how to drop it, and never
   const l = line(v, 98.4);
   assert.equal(l.text, "heard: “run the tests” · sending to work / api in 2s · say cancel or click to drop");
   assert.equal(l.cancels, true);
+  assert.doesNotMatch(l.text, /busy/, "an agent mid-turn gets the text at once: queued never means busy");
   assert.equal("wantsKeys" in l, false, "Esc is the agent's: the line never takes the keyboard");
   assert.equal(line(v, 99.5).text.includes("in 1s"), true);
   assert.match(line(v, 101).text, /sending to work \/ api when you finish/, "held while you're still talking to that tab");
@@ -55,7 +56,7 @@ test("the line counts down while something waits, says how to drop it, and never
 test("text held behind a dialog shows as queued, and a click drops it", () => {
   const v = { ...on, queued: [{ to: "work / api", terminal: "t1", text: "check the logs", since: 1 }] };
   const l = line(v, 5);
-  assert.equal(l.text, "queued for work / api (busy): “check the logs” · sent once it can take it · click to drop");
+  assert.equal(l.text, "queued for work / api until it's free to type into: “check the logs” · click to drop");
   assert.equal(l.cancels, true);
   assert.deepEqual([chip(v, null).mode, chip(v, null).label], ["queued", "queued → work / api"]);
 });
