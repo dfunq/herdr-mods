@@ -35,6 +35,13 @@ test("a fresh layout already holds what each step adds, where it adds it", () =>
   for (const [file, steps] of Object.entries(up.layouts)) {
     const layout = read(file);
     for (const s of steps) {
+      const later = steps.slice(steps.indexOf(s) + 1);
+      // A block a later step removes is gone from the fresh layout, and so is whatever it held.
+      const gone = id => later.some(m => m.op === "remove" && m.id === id);
+      // A sibling a later step moves elsewhere no longer sits next to the block.
+      const moved = id => later.some(m => m.op === "move" && m.id === id);
+      if (s.op === "insert" && gone(s.block.id)) continue;
+      if (s.op === "move" && gone(s.parent)) continue;
       if (s.op === "insert") {
         const hit = find(layout, s.block.id);
         assert.ok(hit, `${s.name}: ${s.block.id} isn't in ${file}`);
@@ -45,8 +52,8 @@ test("a fresh layout already holds what each step adds, where it adds it", () =>
         if (steps.slice(steps.indexOf(s)).some(m => m.op === "move" && m.id === s.block.id)) continue;
         assert.equal(hit.parent.id, s.parent, s.name);
         const ids = hit.parent.children.map(c => c.id), at = ids.indexOf(s.block.id);
-        if (s.before) assert.equal(ids[at + 1], s.before, s.name);
-        if (s.after) assert.equal(ids[at - 1], s.after, s.name);
+        if (s.before && !moved(s.before)) assert.equal(ids[at + 1], s.before, s.name);
+        if (s.after && !moved(s.after)) assert.equal(ids[at - 1], s.after, s.name);
       }
       if (s.op === "remove") assert.equal(find(layout, s.id), null, `${s.name}: ${s.id} is still in ${file}`);
       if (s.op === "move") {
@@ -62,24 +69,31 @@ test("a fresh layout already holds what each step adds, where it adds it", () =>
   }
 });
 
+// Where a step's before/after puts a block, or -1 when that sibling is missing (peerlink then skips the step).
+const spot = (s, kids) => {
+  const ids = kids.map(c => c.id);
+  if (s.before) return ids.indexOf(s.before);
+  if (s.after) return ids.includes(s.after) ? ids.indexOf(s.after) + 1 : -1;
+  return ids.length;
+};
+
 // The steps as peerlink's applier (plugin/daemon/herdr_layouts.py) runs them, for the test below.
 function apply(layout, s) {
   if (s.op === "insert") {
     if (find(layout, s.block.id)) return;
     const parent = find(layout, s.parent)?.node;
     if (!parent) return;
-    const ids = parent.children.map(c => c.id);
-    const at = s.before ? ids.indexOf(s.before) : s.after ? ids.indexOf(s.after) + 1 : ids.length;
+    const at = spot(s, parent.children);
+    if (at < 0) return;
     parent.children.splice(at, 0, structuredClone(s.block));
   } else if (s.op === "remove") {
     const hit = find(layout, s.id);
     if (hit?.parent) hit.parent.children = hit.parent.children.filter(c => c !== hit.node);
   } else if (s.op === "move") {
     const hit = find(layout, s.id), to = find(layout, s.parent)?.node;
-    if (!hit?.parent || !to || hit.parent.id !== s.from) return;
+    if (!hit?.parent || !to || hit.parent.id !== s.from || spot(s, to.children) < 0) return;
     hit.parent.children = hit.parent.children.filter(c => c !== hit.node);
-    const ids = to.children.map(c => c.id);
-    const at = s.before ? ids.indexOf(s.before) : s.after ? ids.indexOf(s.after) + 1 : ids.length;
+    const at = spot(s, to.children);
     to.children.splice(at, 0, hit.node);
   } else if (s.op === "option") {
     layout.options ??= {};
@@ -91,4 +105,21 @@ test("the 0.9 layout, upgraded, is the layout shipped now", () => {
   const old = JSON.parse(readFileSync(new URL("./fixtures/herdr-work-0.9.json", import.meta.url), "utf8"));
   for (const s of up.layouts["herdr-work.json"]) apply(old, s);
   assert.deepEqual(old, read("herdr-work.json"));
+});
+
+// A layout from before 0.3.0 has neither the bottom system monitor nor the 0.7.0 header and view. Without the
+// old-layout steps, the system_monitor option named a block it didn't have and herdr-app refused the whole layout.
+test("a layout from before 0.3.0, upgraded, is the layout shipped now", () => {
+  const old = JSON.parse(readFileSync(new URL("./fixtures/herdr-work-0.2.json", import.meta.url), "utf8"));
+  for (const s of up.layouts["herdr-work.json"]) apply(old, s);
+  assert.deepEqual(old, read("herdr-work.json"));
+});
+
+test("every block a layout option names is in the layout", () => {
+  for (const file of Object.keys(up.layouts)) {
+    const layout = read(file);
+    for (const [key, o] of Object.entries(layout.options || {}))
+      for (const set of Object.values(o.set || {}))
+        for (const id of Object.keys(set)) assert.ok(find(layout, id), `option ${key} names ${id}`);
+  }
 });

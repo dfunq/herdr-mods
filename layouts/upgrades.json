@@ -198,6 +198,199 @@
           },
           "hidden": true
         }
+      },
+      {
+        "name": "old-layout: sysmon",
+        "op": "insert",
+        "parent": "sidebar",
+        "before": "sidebar-footer",
+        "block": {
+          "id": "sysmon",
+          "type": "block",
+          "content": {
+            "mod": "sysmon"
+          },
+          "size": {
+            "px": 90
+          }
+        }
+      },
+      {
+        "name": "old-layout: sysmon, no footer",
+        "op": "insert",
+        "parent": "sidebar",
+        "block": {
+          "id": "sysmon",
+          "type": "block",
+          "content": {
+            "mod": "sysmon"
+          },
+          "size": {
+            "px": 90
+          }
+        }
+      },
+      {
+        "name": "old-layout: tabs out",
+        "op": "insert",
+        "parent": "work",
+        "block": {
+          "id": "old-tabs",
+          "type": "column",
+          "children": [],
+          "hidden": true
+        }
+      },
+      {
+        "name": "old-layout: tabs out, move",
+        "op": "move",
+        "id": "tabs",
+        "from": "work",
+        "parent": "old-tabs"
+      },
+      {
+        "name": "old-layout: tabs out, drop",
+        "op": "remove",
+        "id": "old-tabs"
+      },
+      {
+        "name": "old-layout: header",
+        "op": "insert",
+        "parent": "work",
+        "before": "work-body",
+        "block": {
+          "id": "header",
+          "type": "row",
+          "size": {
+            "px": 42
+          },
+          "window_drag": true,
+          "resizable": false,
+          "children": []
+        }
+      },
+      {
+        "name": "old-layout: header tabs",
+        "op": "insert",
+        "parent": "header",
+        "block": {
+          "id": "tabs",
+          "type": "block",
+          "content": {
+            "mod": "tabs"
+          }
+        }
+      },
+      {
+        "name": "old-layout: view-switch",
+        "op": "insert",
+        "parent": "header",
+        "after": "tabs",
+        "block": {
+          "id": "view-switch",
+          "type": "block",
+          "content": {
+            "mod": "view-switch"
+          },
+          "size": {
+            "px": 180
+          }
+        }
+      },
+      {
+        "name": "old-layout: view",
+        "op": "insert",
+        "parent": "work-body",
+        "before": "main",
+        "block": {
+          "id": "view",
+          "type": "stack",
+          "active": "main",
+          "children": []
+        }
+      },
+      {
+        "name": "old-layout: view main",
+        "op": "move",
+        "id": "main",
+        "from": "work-body",
+        "parent": "view"
+      },
+      {
+        "name": "old-layout: board",
+        "op": "insert",
+        "parent": "view",
+        "after": "main",
+        "block": {
+          "id": "board",
+          "type": "block",
+          "content": {
+            "mod": "work",
+            "props": {
+              "board": true
+            }
+          },
+          "background": "background",
+          "radius": 10,
+          "border": {
+            "width": 1,
+            "color": "border"
+          }
+        }
+      },
+      {
+        "name": "old-layout: right-bar row",
+        "op": "insert",
+        "parent": "work",
+        "after": "header",
+        "block": {
+          "id": "work-main",
+          "type": "row",
+          "children": [],
+          "divider": {
+            "width": 1,
+            "color": "border"
+          }
+        }
+      },
+      {
+        "name": "old-layout: right-bar work-body",
+        "op": "move",
+        "id": "work-body",
+        "from": "work",
+        "parent": "work-main"
+      },
+      {
+        "name": "old-layout: right-bar side-git",
+        "op": "move",
+        "id": "side-git",
+        "from": "root",
+        "parent": "work-main",
+        "after": "work-body"
+      },
+      {
+        "name": "old-layout: right-bar work-panel",
+        "op": "move",
+        "id": "work-panel",
+        "from": "root",
+        "parent": "work-main",
+        "after": "side-git"
+      },
+      {
+        "name": "old-layout: voice chip",
+        "op": "insert",
+        "parent": "header",
+        "after": "view-switch",
+        "block": {
+          "id": "voice-chip",
+          "type": "block",
+          "content": {
+            "mod": "voice"
+          },
+          "size": {
+            "px": 170
+          }
+        }
       }
     ]
   }
