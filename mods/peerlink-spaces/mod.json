@@ -1,1 +1,7 @@
-{ "place": "none", "title": "Spaces" }
+{
+  "place": "none",
+  "title": "Spaces",
+  "palette": [
+    { "title": "About herdr mods", "command": "peerlink-spaces.about", "words": "version installed loaded restart" }
+  ]
+}
