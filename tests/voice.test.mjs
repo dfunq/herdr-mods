@@ -52,10 +52,10 @@ test("the line counts down while something waits, says how to drop it, and never
   assert.equal(chip(v, null).mode, "pending");
 });
 
-test("a busy agent's text shows as queued, and a click drops it", () => {
+test("text held behind a dialog shows as queued, and a click drops it", () => {
   const v = { ...on, queued: [{ to: "work / api", terminal: "t1", text: "check the logs", since: 1 }] };
   const l = line(v, 5);
-  assert.equal(l.text, "queued for work / api (busy): “check the logs” · sent when it finishes · click to drop");
+  assert.equal(l.text, "queued for work / api (busy): “check the logs” · sent once it can take it · click to drop");
   assert.equal(l.cancels, true);
   assert.deepEqual([chip(v, null).mode, chip(v, null).label], ["queued", "queued → work / api"]);
 });
