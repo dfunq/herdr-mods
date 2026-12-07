@@ -2,7 +2,8 @@
 // All data comes from the `gh` CLI (your own login). Watched repos live in shared state "github.watch".
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, window } from "herdr";
+import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, window, layoutOptions, settings } from "herdr";
+import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
@@ -141,7 +142,6 @@ export async function localRepos() {
   return [...new Set(repos)].sort();
 }
 export const watched = () => shared("github.watch");
-// Which integrations show in the toolbar (shared "integrations"); both on until changed in Settings.
 // A tab row's order (shared "<key>", e.g. "jira.tabs.order"): saved names first, then any new ones. The first is the default view.
 export const tabOrder = (key, names) => {
   const saved = shared(key), keep = Array.isArray(saved) ? saved.filter((n, i) => names.includes(n) && saved.indexOf(n) === i) : [];
@@ -152,7 +152,12 @@ const GH_VIEWS = ["mine", "watched"], GH_KINDS = ["pr", "issue"];
 export const JIRA_MAX_CAP = 500;
 export const clampMax = n => Math.min(JIRA_MAX_CAP, Math.max(1, Math.round(Number(n)) || 50));
 export const jiraMax = () => clampMax(shared("jira.max") ?? 50);
-export const enabled = name => ((shared("integrations") || {})[name] ?? true) !== false;
+// Which integrations show in the toolbar: the Jira, GitHub and Git switches in Settings › Look (see integrations.js).
+export const enabled = name => {
+  let options = {}, chosen = {};
+  try { options = layoutOptions() || {}; chosen = (settings()?.layouts || {})[shared("layout")] || {}; } catch {}
+  return integrationOn(name, { options, chosen, legacy: shared("integrations") });
+};
 
 export function installGithub(P) {
   P.ghInit = function (cx) {
@@ -569,8 +574,7 @@ export function installGithub(P) {
 
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
   P.ghSettingsInit = function (cx) {
-    this.stTab = "integrations";
-    this.intOn = { jira: enabled("jira"), github: enabled("github"), git: enabled("git") };
+    this.stTab = "jira";
     // Agents go by name here, as in the send dialog: the default saved is the name it looks for.
     this.defAgent = agentName((shared("jira.send") || {}).agent || "");
     this.agentList = liveAgents().map(a => a.name);
@@ -603,7 +607,7 @@ export function installGithub(P) {
     const toggle = (id, on, flip) => div().id(id).w(36).h(20).flex_none().rounded(10).p(2)
       .bg(on ? t.accent : t.input).on_click((_e, cx) => { flip(); cx.notify(); })
       .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(on, el => el.ml(16)));
-    const tabs = [["integrations", "Integrations", null], ["jira", "Jira", image("mods/work/icons/jira.svg").w(14).h(14)],
+    const tabs = [["jira", "Jira", image("mods/work/icons/jira.svg").w(14).h(14)],
       ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null]];
     const tabBar = h_flex().px(14).pt(8).flex_none().gap(2).border_b(1).border_color(t.border)
       .children(tabs.map(([k, label, icon]) => {
@@ -616,25 +620,16 @@ export function installGithub(P) {
     const heading = text => div().px(4).pb(8).text_size(11).font_semibold().text_color(t.dim).child(text);
     const note = text => div().px(4).pb(10).text_size(11.5).text_color(t.muted).child(text);
     let body;
-    if (this.stTab === "integrations") {
-      const item = (k, name, icon, about) => h_flex().px(10).py(10).gap(10).items_center().rounded(8).border(1).border_color(t.border).mb(8)
-        .child(icon).child(v_flex().flex_1().gap(2).child(div().text_size(12.5).font_semibold().child(name))
-          .child(div().text_size(11).text_color(t.dim).child(about)))
-        .child(toggle(`tg-${k}`, this.intOn[k], () => { this.intOn[k] = !this.intOn[k]; }));
-      body = v_flex()
-        .child(heading("INTEGRATIONS"))
-        .child(note("Turned-off integrations leave the toolbar and stop refreshing."))
-        .child(item("jira", "Jira", image("mods/work/icons/jira.svg").w(20).h(20), "Your issues and the sprint, via your twg login"))
-        .child(item("github", "GitHub", svg(GH_ICON).w(20).h(20).text_color(t.foreground), "Open PRs in watched repos, via your gh login"))
-        .child(item("git", "Git", svg("mods/work/icons/git.svg").w(20).h(20).text_color(t.foreground), "Commit graph, staging and pushes for your watched repos' clones"));
-    } else if (this.stTab === "jira") {
+    if (this.stTab === "jira") {
       body = v_flex()
         .child(heading("MAX JIRA TICKETS"))
         .child(note(`How many tickets a list shows at most, from 1 to ${JIRA_MAX_CAP}. More tickets take longer to load. Applies from the next refresh.`))
         .child(h_flex().w(90).h(30).px(8).mb(16).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.maxInput).flex_1().h_full().text_size(12).text_color(t.foreground)))
         .child(heading("ACCOUNT"))
-        .child(note("Jira uses your own twg login, which your agents share. Manage it in a terminal: twg setup default-site picks the Jira site, twg logout signs out."));
+        .child(note("Jira uses your own twg login, which your agents share. Manage it in a terminal: twg setup default-site picks the Jira site, twg logout signs out."))
+        .child(heading("ON OR OFF"))
+        .child(note("Jira, GitHub and Git are turned on and off in herdr's Settings › Look."));
     } else if (this.stTab === "linking") {
       body = v_flex()
         .child(heading("JIRA ↔ GITHUB"))
@@ -683,7 +678,6 @@ export function installGithub(P) {
           .child(this.action("w-add", "Add", cx => this.addRepo(cx), false)));
     }
     const saveAll = () => {
-      setShared("integrations", { ...this.intOn });
       setShared("link", { on: this.linkSet.on, keys: this.keysInput.value().split(/[\s,]+/).map(k => k.trim().toUpperCase()).filter(Boolean) });
       setShared("github.watch", [...this.watchSel].sort());
       setShared("jira.send", { ...(shared("jira.send") || {}), agent: this.defAgent });
@@ -692,7 +686,7 @@ export function installGithub(P) {
     };
     return v_flex().size_full().bg(t.popover).text_color(t.foreground)
       .child(h_flex().px(18).h(48).flex_none().items_center().border_b(1).border_color(t.border)
-        .child(div().text_size(13.5).font_semibold().child("Settings"))
+        .child(div().text_size(13.5).font_semibold().child("Work settings"))
         .child(div().flex_1())
         .child(this.icon("w-close", "✕", () => closeOverlay(this.overlay), { size: 14 })))
       .child(tabBar)

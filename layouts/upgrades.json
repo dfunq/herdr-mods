@@ -391,6 +391,39 @@
             "px": 170
           }
         }
+      },
+      {
+        "name": "integrations-to-look: option integration_jira",
+        "op": "option",
+        "key": "integration_jira",
+        "value": {
+          "kind": "switch",
+          "label": "Jira",
+          "description": "The Jira button in the work toolbar, your issues and the sprint, through your twg login. Off: it leaves the toolbar and stops refreshing.",
+          "default": true
+        }
+      },
+      {
+        "name": "integrations-to-look: option integration_github",
+        "op": "option",
+        "key": "integration_github",
+        "value": {
+          "kind": "switch",
+          "label": "GitHub",
+          "description": "The GitHub button in the work toolbar, PRs and issues in your watched repos, through your gh login. Off: it leaves the toolbar and stops refreshing.",
+          "default": true
+        }
+      },
+      {
+        "name": "integrations-to-look: option integration_git",
+        "op": "option",
+        "key": "integration_git",
+        "value": {
+          "kind": "switch",
+          "label": "Git",
+          "description": "The Git button in the work toolbar and its panel: commit graph, staging and pushes. Jira, GitHub and Git accounts and lists: Work settings in the work panel.",
+          "default": true
+        }
       }
     ]
   }
