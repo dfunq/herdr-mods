@@ -7,6 +7,7 @@ import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./
 import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
 import { search, getIssue, onWindows, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { runPeerlink } from "./peerlink.js";
+import { parse as voiceParse, chip as voiceChip, line as voiceLine, focusTarget, RESULT_S } from "./voice-state.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused, layoutOptions } from "herdr";
 
 const STRIP = 48;
@@ -39,6 +40,11 @@ const TWG_DOCS = "https://developer.atlassian.com/cloud/twg-cli/getting-started/
 // peerlink's web UI, with its own sign-in: peerlink asks on screen, then the browser opens signed in.
 // mods/work/peerlink.js runs it: launch.json's Python and daemon, else the launcher (peerlink.cmd on Windows).
 const openPeerlink = () => runPeerlink({ exec, readTextFile, notify, home, windows: onWindows }, ["web"], { timeout: 120000 });
+// Voice: the toolbar's mic, at the top of the strip, is peerlink's dictation (state in ~/.peerlink/voice.json, which
+// the daemon writes). It also shows and hides the voice mod's "heard" line above the status bar (block voice-status).
+const VOICE_LINE = "voice-status";
+const voice = (...args) => runPeerlink({ exec, readTextFile, notify, home, windows: onWindows }, ["voice", ...args], { timeout: 15000, title: "Voice" });
+const nowS = () => Date.now() / 1000;
 // A twg failure as the panel words it: the two sign-in states get their own screen.
 const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg login in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)."
   : m === TIMEOUT ? "twg didn't answer in time." : m; };
@@ -222,12 +228,13 @@ export default class Jira extends View {
     try { this.tool = this.paneTool || localStorage.getItem("jira.tool") || "jira"; } catch { this.tool = "jira"; }
     this.ghInit(cx);
     if (checking()) return;
-    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); cx.notify(); } });
+    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "voice-toggle" || c === "voice-cancel") && !this.paneTool && !this.boardTab) this.voiceCommand(c); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); cx.notify(); } });
     this.load(cx);
     // Polls only while the window shows; a tick soon after it comes back catches up.
     // The layout's board behind the Terminal | Board switch polls only while it is the one shown.
     // The toolbar's copy carries open tool panes along to the tab you switch to (toolsFollow).
     if (!this.paneTool && !this.boardTab && !checking()) cx.timer.every(500, () => this.follow());
+    if (!this.paneTool && !this.boardTab && !checking()) this.voiceInit(cx);
     cx.timer.every(15000, cx => { if (shown() && !this.boardHidden() && Date.now() - (this.loadedAt || 0) >= 120000) this.load(cx); });
   }
 
@@ -800,6 +807,59 @@ export default class Jira extends View {
     run("layout.hide", { id: "side-git" });
   }
 
+  // The mic reads voice.json every 250 ms while Voice is on (the line counts down), every 3 s while it's off.
+  voiceInit(cx) {
+    this.voiceRaw = ""; this.voiceV = {}; this.voiceLineShown = null;
+    this.voiceRead(cx);
+    cx.timer.every(250, cx => {
+      if (window() && window().visible === false) return;
+      if (!this.voiceV.on && (this.voiceTick = (this.voiceTick || 0) + 1) % 12) return;
+      this.voiceRead(cx);
+    });
+  }
+
+  voiceRead(cx) {
+    cx.spawn(async cx => {
+      const text = (await readTextFile(`${home()}/.peerlink/voice.json`)) || "";
+      const last = this.voiceV.last, recent = Boolean(last && nowS() - (last.at || 0) < RESULT_S + 1);
+      if (text === this.voiceRaw && !this.voiceV.pending && !recent) return;
+      this.voiceRaw = text; this.voiceV = voiceParse(text);
+      // The line block shows while there's something on it.
+      const want = Boolean(voiceLine(this.voiceV, nowS()));
+      if (want !== this.voiceLineShown) { this.voiceLineShown = want; run(want ? "layout.show" : "layout.hide", { id: VOICE_LINE }); }
+      cx.notify();
+    });
+  }
+
+  // A click (or work.voice-toggle) pauses or resumes the microphone, or drops what's waiting to be sent.
+  voiceClick() {
+    const c = voiceChip(this.voiceV, null);
+    if (c.mode === "pending" || c.mode === "queued") voice("cancel");
+    else if (c.mode === "paused") voice("resume");
+    else if (["listening", "hearing", "starting", "error", "warn"].includes(c.mode)) voice("pause");
+    else notify({ title: "Voice", body: c.tip, level: "info" });
+  }
+
+  voiceCommand(c) {
+    if (c === "voice-cancel") voice("cancel");
+    else voice(this.voiceV.paused ? "resume" : "pause");
+  }
+
+  micButton() {
+    const t = theme(), c = voiceChip(this.voiceV, focusTarget(focused(), panes()));
+    const live = ["listening", "hearing", "pending", "queued"].includes(c.mode);
+    const color = c.mode === "error" || c.mode === "warn" ? t.blocked : live ? t.accent : t.muted;
+    return v_flex().id("tb-voice").w(36).py(6).gap(3).items_center().rounded(8)
+      .when(c.mode === "hearing", el => el.border(1).border_color(t.accent))
+      .hover(s => s.bg(t.hover)).tooltip(c.tip)
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!checking()) openPeerlink(); })
+      .on_click(() => this.voiceClick())
+      .child(svg(`mods/voice/icons/${c.icon}.svg`).w(18).h(18).text_color(color))
+      // Under the icon, where the tools show their counts: a dot while it listens, pulsing while it hears you.
+      .child(div().h(7).flex().items_center().when(live, el => el.child(div().w(7).h(7).rounded(4)
+        .bg(c.mode === "hearing" ? t.blocked : t.accent).when(c.pulse, d => d.loop("opacity", { from: 0.3, to: 1, period: 900 })))));
+  }
+
   // Right-edge toolbar: each icon opens its tool; clicking the open tool's icon collapses to the toolbar.
   toolbar() {
     const t = theme(), open = !this.collapsed();
@@ -822,6 +882,7 @@ export default class Jira extends View {
           .text_color(bad ? t.blocked : active ? t.foreground : t.muted).child(loading ? "…" : bad ? "!" : String(count)));
     };
     return v_flex().w(STRIP).flex_none().h_full().items_center().pt(8).gap(6).bg(t.chrome).border_l(1).border_color(t.border)
+      .child(this.micButton())
       .when(enabled("jira"), el => el.child(btn("tb-jira", "jira", image("mods/work/icons/jira.svg").w(18).h(18), this.issues.length + (this.more ? "+" : ""), !!this.error, this.loading)))
       .when(enabled("github"), el => el.child(btn("tb-github", "github", svg(GH_ICON).w(18).h(18).text_color(t.foreground), (this.prs || []).length + (this.ghKind !== "issue" && (this.ghTotal || 0) > (this.prs || []).length ? "+" : ""), !!this.ghError && this.ghError !== "no-repos", this.ghLoading)))
       // The git panel's count is its changed files (the git mod publishes shared "git.changes").

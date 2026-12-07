@@ -1,5 +1,6 @@
-// Terminal | Board: a two-button switch at the right of the header bar. It flips the
-// layout's "view" stack between the shown tab's terminals ("main") and the work mod's
+// Terminal | Board: a two-button switch at the left of the header bar, before the tabs. (Where the system draws
+// no window buttons, as on Windows, the tab bar ends with minimize, maximize and close, so they stay at the far
+// right.) It flips the layout's "view" stack between the shown tab's terminals ("main") and the work mod's
 // full-size Jira board ("board"). Choosing a tab, space or agent elsewhere brings the
 // terminals back, so the board never hides the terminal you just asked for.
 // In this layout the git panel opens from the work panel's toolbar, so this mod also turns off
@@ -48,7 +49,7 @@ export default class ViewSwitch extends View {
       .child(svg(`mods/view-switch/icons/${icon}.svg`).w(14).h(14).flex_none().text_color(on ? t.accent : t.muted))
       .child(label);
 
-    return h_flex().id("view-switch").size_full().pl(6).pr(10).items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
+    return h_flex().id("view-switch").size_full().pl(10).pr(6).items_center().justify_start().bg(t.chrome).border_b(1).border_color(t.border)
       .child(h_flex().h(26).rounded(6).border(1).border_color(t.border).overflow_hidden()
         .child(seg("main", "terminal", "Terminal", active === "main"))
         .child(div().w(1).h_full().bg(t.border))

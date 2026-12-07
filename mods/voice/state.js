@@ -1,5 +1,6 @@
-// What the voice chip and the "heard" line show, worked out from peerlink's ~/.peerlink/voice.json and the focused
-// pane. Pure, so tests/voice.test.mjs runs it under node.
+// What the voice mic and the "heard" line show, worked out from peerlink's ~/.peerlink/voice.json and the focused
+// pane. The same file sits in mods/voice/state.js and mods/work/voice-state.js (a mod loads only its own folder; the
+// work toolbar draws the mic); tests/voice.test.mjs checks the two copies match. Pure, so the tests run it under node.
 
 // How long a result (sent, cancelled, no agent here) stays on the line after it happens, in seconds.
 export const RESULT_S = 3;
@@ -55,7 +56,7 @@ export function chip(v, focus) {
 
 // The line above the status bar: null when there's nothing to show, else {text, kind, id, cancels}.
 // cancels: clicking the line drops what's waiting. The line never takes the keyboard: Esc belongs to the agent
-// (it interrupts a turn), so cancelling is by saying "cancel", a click, or the voice.cancel key.
+// (it interrupts a turn), so cancelling is by saying "cancel", a click, or the work.voice-cancel key.
 export function line(v, now) {
   v = v || {};
   if (!v.on) return null;

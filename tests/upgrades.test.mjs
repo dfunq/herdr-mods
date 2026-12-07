@@ -55,7 +55,10 @@ test("a fresh layout already holds what each step adds, where it adds it", () =>
         if (s.before && !moved(s.before)) assert.equal(ids[at + 1], s.before, s.name);
         if (s.after && !moved(s.after)) assert.equal(ids[at - 1], s.after, s.name);
       }
-      if (s.op === "remove") assert.equal(find(layout, s.id), null, `${s.name}: ${s.id} is still in ${file}`);
+      // A block taken out and put back by a later insert (the only way to move one within its parent: a move inside
+      // the same parent does nothing) is in the fresh layout where that insert puts it, and checked there.
+      const back = later.some(m => m.op === "insert" && m.block.id === s.id);
+      if (s.op === "remove" && !back) assert.equal(find(layout, s.id), null, `${s.name}: ${s.id} is still in ${file}`);
       if (s.op === "move") {
         const hit = find(layout, s.id);
         assert.ok(hit, `${s.name}: ${s.id} isn't in ${file}`);
@@ -82,16 +85,17 @@ function apply(layout, s) {
   if (s.op === "insert") {
     if (find(layout, s.block.id)) return;
     const parent = find(layout, s.parent)?.node;
-    if (!parent) return;
+    if (!parent) return "skipped";
     const at = spot(s, parent.children);
-    if (at < 0) return;
+    if (at < 0) return "skipped";
     parent.children.splice(at, 0, structuredClone(s.block));
   } else if (s.op === "remove") {
     const hit = find(layout, s.id);
     if (hit?.parent) hit.parent.children = hit.parent.children.filter(c => c !== hit.node);
   } else if (s.op === "move") {
     const hit = find(layout, s.id), to = find(layout, s.parent)?.node;
-    if (!hit?.parent || !to || hit.parent.id !== s.from || spot(s, to.children) < 0) return;
+    if (!hit?.parent || hit.parent.id !== s.from || hit.parent === to) return;
+    if (!to || spot(s, to.children) < 0) return "skipped";
     hit.parent.children = hit.parent.children.filter(c => c !== hit.node);
     const at = spot(s, to.children);
     to.children.splice(at, 0, hit.node);
@@ -101,18 +105,35 @@ function apply(layout, s) {
   }
 }
 
+// Installs as peerlink runs them: each runs the steps not yet recorded, and a skipped step (its parent or sibling
+// missing) isn't recorded, so the next install tries it again. Two installs must agree, so a retried step can't
+// bring back what a later step took out.
+function install(layout, steps, times = 2) {
+  const done = new Set();
+  for (let i = 0; i < times; i++)
+    for (const s of steps) if (!done.has(s.name) && apply(layout, s) !== "skipped") done.add(s.name);
+  return layout;
+}
+
 test("the 0.9 layout, upgraded, is the layout shipped now", () => {
   const old = JSON.parse(readFileSync(new URL("./fixtures/herdr-work-0.9.json", import.meta.url), "utf8"));
-  for (const s of up.layouts["herdr-work.json"]) apply(old, s);
-  assert.deepEqual(old, read("herdr-work.json"));
+  assert.deepEqual(install(old, up.layouts["herdr-work.json"]), read("herdr-work.json"));
+});
+
+// A layout that has every step's result already (a fresh install, or one upgraded before) comes out the same, so an
+// install that runs only the steps added since changes nothing.
+test("the shipped layout, upgraded again, is unchanged", () => {
+  for (const file of Object.keys(up.layouts)) {
+    const layout = read(file);
+    assert.deepEqual(install(layout, up.layouts[file]), read(file), file);
+  }
 });
 
 // A layout from before 0.3.0 has neither the bottom system monitor nor the 0.7.0 header and view. Without the
 // old-layout steps, the system_monitor option named a block it didn't have and herdr-app refused the whole layout.
 test("a layout from before 0.3.0, upgraded, is the layout shipped now", () => {
   const old = JSON.parse(readFileSync(new URL("./fixtures/herdr-work-0.2.json", import.meta.url), "utf8"));
-  for (const s of up.layouts["herdr-work.json"]) apply(old, s);
-  assert.deepEqual(old, read("herdr-work.json"));
+  assert.deepEqual(install(old, up.layouts["herdr-work.json"]), read("herdr-work.json"));
 });
 
 test("every block a layout option names is in the layout", () => {
