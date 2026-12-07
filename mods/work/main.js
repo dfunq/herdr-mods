@@ -848,16 +848,18 @@ export default class Jira extends View {
   micButton() {
     const t = theme(), c = voiceChip(this.voiceV, focusTarget(focused(), panes()));
     const live = ["listening", "hearing", "pending", "queued"].includes(c.mode);
-    const color = c.mode === "error" || c.mode === "warn" ? t.blocked : live ? t.accent : t.muted;
-    return v_flex().id("tb-voice").w(36).py(6).gap(3).items_center().rounded(8)
-      .when(c.mode === "hearing", el => el.border(1).border_color(t.accent))
+    // Red while the microphone is on, like a recording light (and for a problem, which the tooltip names).
+    const color = live || c.mode === "error" || c.mode === "warn" ? t.blocked : t.muted;
+    // A square button with the icon in its middle; while it listens, a dot sits under the icon.
+    return v_flex().id("tb-voice").w(36).h(36).flex_none().gap(3).items_center().justify_center().rounded(8)
+      .when(c.mode === "hearing", el => el.border(1).border_color(t.blocked))
       .hover(s => s.bg(t.hover)).tooltip(c.tip)
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!checking()) openPeerlink(); })
       .on_click(() => this.voiceClick())
       .child(svg(`mods/voice/icons/${c.icon}.svg`).w(18).h(18).text_color(color))
-      // Under the icon, where the tools show their counts: a dot while it listens, pulsing while it hears you.
-      .child(div().h(7).flex().items_center().when(live, el => el.child(div().w(7).h(7).rounded(4)
-        .bg(c.mode === "hearing" ? t.blocked : t.accent).when(c.pulse, d => d.loop("opacity", { from: 0.3, to: 1, period: 900 })))));
+      // The dot: steady while it listens, pulsing while it hears you.
+      .when(live, el => el.child(div().w(7).h(7).flex_none().rounded(4)
+        .bg(t.blocked).when(c.pulse, d => d.loop("opacity", { from: 0.3, to: 1, period: 900 }))));
   }
 
   // Right-edge toolbar: each icon opens its tool; clicking the open tool's icon collapses to the toolbar.
@@ -883,6 +885,8 @@ export default class Jira extends View {
     };
     return v_flex().w(STRIP).flex_none().h_full().items_center().pt(8).gap(6).bg(t.chrome).border_l(1).border_color(t.border)
       .child(this.micButton())
+      // A short line that stops short of the edges, between the mic and the tools.
+      .child(div().w(20).h(1).flex_none().bg(t.muted).opacity(0.5))
       .when(enabled("jira"), el => el.child(btn("tb-jira", "jira", image("mods/work/icons/jira.svg").w(18).h(18), this.issues.length + (this.more ? "+" : ""), !!this.error, this.loading)))
       .when(enabled("github"), el => el.child(btn("tb-github", "github", svg(GH_ICON).w(18).h(18).text_color(t.foreground), (this.prs || []).length + (this.ghKind !== "issue" && (this.ghTotal || 0) > (this.prs || []).length ? "+" : ""), !!this.ghError && this.ghError !== "no-repos", this.ghLoading)))
       // The git panel's count is its changed files (the git mod publishes shared "git.changes").
