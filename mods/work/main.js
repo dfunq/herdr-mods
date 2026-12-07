@@ -808,7 +808,7 @@ export default class Jira extends View {
   // Right-edge toolbar: each icon opens its tool; clicking the open tool's icon collapses to the toolbar.
   toolbar() {
     const t = theme(), open = !this.collapsed();
-    // Git turned off in Settings while its panel shows: close it.
+    // Git turned off in Settings › Look while its panel shows: close it.
     if (!enabled("git") && this.gitOpen() && !checking()) this.hideGit();
     const btn = (id, tool, icon, count, bad, loading) => {
       const asPane = toolPanes(), pane = asPane && !checking() ? toolPane(tool) : null;

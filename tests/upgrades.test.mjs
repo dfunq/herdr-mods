@@ -123,3 +123,17 @@ test("every block a layout option names is in the layout", () => {
         for (const id of Object.keys(set)) assert.ok(find(layout, id), `option ${key} names ${id}`);
   }
 });
+
+// The Jira, GitHub and Git switches moved into Settings › Look. A layout that already has them, as shipped or
+// edited, comes out of the steps unchanged.
+test("the steps change nothing on a layout that already has the integration switches", () => {
+  const now = read("herdr-work.json");
+  const again = structuredClone(now);
+  for (const s of up.layouts["herdr-work.json"]) apply(again, s);
+  assert.deepEqual(again, now);
+  const edited = structuredClone(now);
+  edited.options.integration_git = { ...edited.options.integration_git, label: "Git (mine)", default: false };
+  const kept = structuredClone(edited);
+  for (const s of up.layouts["herdr-work.json"]) apply(kept, s);
+  assert.deepEqual(kept, edited);
+});
