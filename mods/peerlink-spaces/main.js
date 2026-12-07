@@ -42,6 +42,15 @@ export function peerlinkParents() {
   }
   return parents;
 }
+// Why peerlink kept space `id` where it was, from the last drop here it refused ("" for none). peerlink keeps it in
+// the tree file (refused: {id: {why, parent, at}}) until a later drop for that space applies; a newer drop still
+// waiting for peerlink's answer hides it meanwhile.
+export function peerlinkRefused(id) {
+  const r = peerlinkTree.refused?.[id];
+  if (!r || typeof r.why !== "string" || !r.why) return "";
+  const asked = (shared(NEST_KEY) ?? {})[id];
+  return asked && (asked.at ?? 0) > (r.at ?? 0) ? "" : r.why;
+}
 // Whether `id` sits inside `top` at any depth.
 export function nestedIn(id, top, parents = peerlinkParents()) {
   for (let p = parents[id], seen = new Set([id]); p && !seen.has(p); p = parents[p]) {
@@ -551,6 +560,7 @@ export default class Spaces extends View {
 
   row({ w, i, g, tree, lines }, t) {
     const on = w.active;
+    const refused = peerlinkRefused(w.id);
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
@@ -614,6 +624,8 @@ export default class Spaces extends View {
           .when(!tree && Boolean(lines?.length), el => el.child(h_flex().flex_none().h(18).children(lines.map((l, j) => div().relative().flex_none().w(9).h(18).ml(j ? 17 : 8).when(l === "│" || l === "├", c => c.child(div().absolute().left(0).top(-12).h(30).border_l(1.5).border_color(t.input))).when(l === "└", c => c.child(div().absolute().left(0).top(-12).h(21).border_l(1.5).border_color(t.input))).when(l === "├" || l === "└", c => c.child(div().absolute().left(1).top(8.5).w(8).h(1).bg(t.input)))))))
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
+          .when(!tree && Boolean(refused), el => el.child(div().id(`refused-${w.id}`).flex_initial().min_w(0).truncate().text_size(11).text_color(t.blocked)
+            .tooltip(`Not nested: ${refused}.`).child(`not nested: ${refused}`)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
