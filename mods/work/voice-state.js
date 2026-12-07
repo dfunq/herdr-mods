@@ -46,7 +46,7 @@ export function chip(v, focus) {
     return { mode: "hearing", icon: "mic", label: t.error ? "no agent here" : `→ ${t.name || t.terminal}`, pulse: true, tip: `Hearing you. Click to pause the microphone. ${set}` };
   }
   const q = (v.queued || [])[0];
-  if (q) return { mode: "queued", icon: "mic", label: `queued → ${q.to}`, pulse: false, tip: `${q.to} is busy: what you said goes when it finishes. Click to drop it. ${set}` };
+  if (q) return { mode: "queued", icon: "mic", label: `queued → ${q.to}`, pulse: false, tip: `${q.to} is waiting on a dialog (or its status is unknown): what you said goes once it can take it. Click to drop it. ${set}` };
   if (v.warning) return { mode: "warn", icon: "mic-off", label: "mic silent", pulse: false, tip: `${v.warning}. ${set}` };
   if (v.helper !== "running") return { mode: "starting", icon: "mic", label: "Starting…", pulse: false, tip: `The voice helper is ${v.helper || "starting"}.` };
   const f = focus || {};
@@ -69,7 +69,7 @@ export function line(v, now) {
   }
   const q = (v.queued || [])[0];
   if (q) return { id: `q${q.terminal}`, kind: "pending", cancels: true,
-                  text: `queued for ${q.to} (busy): “${q.text}” · sent when it finishes · click to drop` };
+                  text: `queued for ${q.to} (busy): “${q.text}” · sent once it can take it · click to drop` };
   const last = v.last;
   if (last && now - (last.at || 0) < RESULT_S) {
     const id = `l${last.at}`;
