@@ -1,6 +1,8 @@
-// Voice: peerlink's dictation, shown in herdr. Two copies of this mod sit in the herdr-work layout:
+// Voice: peerlink's dictation, shown in herdr. In the herdr-work layout the mic is at the top of the work toolbar
+// (mods/work/main.js, micButton), which also shows and hides the line below; this mod draws the line. A layout from
+// before 0.10.9 that still has the header chip keeps working:
 //
-// - the chip (no props), right of the Terminal | Board switch: whether Voice is listening, on which microphone,
+// - the chip (no props), formerly right of the Terminal | Board switch: whether Voice is listening, on which microphone,
 //   where what you say goes (the agent tab in focus; while you speak, the tab locked when you started), pulsing
 //   while it hears you, and a warning when the microphone sends only silence. A click pauses or resumes the
 //   microphone, or drops what's waiting to be sent. A right-click opens peerlink's web UI, where Voice, the
@@ -8,7 +10,8 @@
 // - the line ({"line": true}), just above the status bar, hidden until there's something to say:
 //   "heard: “…” · sending to … in 2s · say cancel or click to drop", "queued for … (busy)", what happened, or the
 //   microphone warning. It never takes the keyboard: Esc, ctrl-c and every other key stay the agent's. Click it to
-//   drop what's waiting, or bind a key to voice.cancel (mods/voice/keys.json suggests ctrl-shift-x).
+//   drop what's waiting, or bind a key to work.voice-cancel (mods/voice/keys.json suggests ctrl-shift-x). The palette's
+//   Voice commands go to the work toolbar; a chip, where there still is one, also answers voice.cancel and voice.toggle.
 //
 // The state comes from ~/.peerlink/voice.json, which the peerlink daemon writes; actions run the peerlink command.
 import { View, div, svg } from "gpui-kit";

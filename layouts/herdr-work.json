@@ -192,13 +192,6 @@
           "resizable": false,
           "children": [
             {
-              "id": "tabs",
-              "type": "block",
-              "content": {
-                "mod": "tabs"
-              }
-            },
-            {
               "id": "view-switch",
               "type": "block",
               "content": {
@@ -209,13 +202,10 @@
               }
             },
             {
-              "id": "voice-chip",
+              "id": "tabs",
               "type": "block",
               "content": {
-                "mod": "voice"
-              },
-              "size": {
-                "px": 170
+                "mod": "tabs"
               }
             }
           ]

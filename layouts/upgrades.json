@@ -165,19 +165,8 @@
       },
       {
         "name": "voice: chip",
-        "op": "insert",
-        "parent": "header",
-        "after": "view-switch",
-        "block": {
-          "id": "voice-chip",
-          "type": "block",
-          "content": {
-            "mod": "voice"
-          },
-          "size": {
-            "px": 170
-          }
-        }
+        "op": "remove",
+        "id": "voice-chip"
       },
       {
         "name": "voice: line",
@@ -378,19 +367,8 @@
       },
       {
         "name": "old-layout: voice chip",
-        "op": "insert",
-        "parent": "header",
-        "after": "view-switch",
-        "block": {
-          "id": "voice-chip",
-          "type": "block",
-          "content": {
-            "mod": "voice"
-          },
-          "size": {
-            "px": 170
-          }
-        }
+        "op": "remove",
+        "id": "voice-chip"
       },
       {
         "name": "integrations-to-look: option integration_jira",
@@ -423,6 +401,32 @@
           "label": "Git",
           "description": "The Git button in the work toolbar and its panel: commit graph, staging and pushes. Jira, GitHub and Git accounts and lists: Work settings in the work panel.",
           "default": true
+        }
+      },
+      {
+        "name": "mic-in-toolbar: remove header chip",
+        "op": "remove",
+        "id": "voice-chip"
+      },
+      {
+        "name": "switch-left: take out",
+        "op": "remove",
+        "id": "view-switch"
+      },
+      {
+        "name": "switch-left: put back before tabs",
+        "op": "insert",
+        "parent": "header",
+        "before": "tabs",
+        "block": {
+          "id": "view-switch",
+          "type": "block",
+          "content": {
+            "mod": "view-switch"
+          },
+          "size": {
+            "px": 180
+          }
         }
       }
     ]

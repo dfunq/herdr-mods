@@ -78,9 +78,9 @@ test("the chip's tooltip names the microphone and the timings", () => {
   assert.match(settingsTip({}), /Mic: system default · sends after 2s · a 1.2s pause/);
 });
 
-test("the suggested cancel key is free in terminals and goes to the chip", () => {
+test("the suggested cancel key is free in terminals and goes to the work toolbar's mic", () => {
   const keys = JSON.parse(readFileSync(new URL("../mods/voice/keys.json", import.meta.url)));
-  assert.deepEqual(keys, { global: { "ctrl-shift-x": "voice.cancel" } });
+  assert.deepEqual(keys, { global: { "ctrl-shift-x": "work.voice-cancel" } });
 });
 
 test("after it, the line says what happened for a few seconds, then goes", () => {
@@ -92,4 +92,14 @@ test("after it, the line says what happened for a few seconds, then goes", () =>
   assert.equal(line({ ...on, last: { text: "hi", to: "api", ok: true, at } }, at + RESULT_S + 1), null);
   assert.equal(line({ ...on, last: { text: "hi", to: "api", ok: true, at } }, at + 1).cancels, false);
   assert.equal(line({ on: false, pending: { id: 1, text: "x", to: "y", until: 9 } }, 1), null);
+});
+
+test("the voice and work mods carry the same voice state", () => {
+  assert.equal(readFileSync(new URL("../mods/work/voice-state.js", import.meta.url), "utf8"),
+    readFileSync(new URL("../mods/voice/state.js", import.meta.url), "utf8"));
+});
+
+test("the palette's Voice commands go to the work toolbar, which draws the mic", () => {
+  const mod = JSON.parse(readFileSync(new URL("../mods/voice/mod.json", import.meta.url)));
+  assert.deepEqual(mod.palette.map(p => p.command), ["work.voice-cancel", "work.voice-toggle"]);
 });
