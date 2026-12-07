@@ -15,10 +15,13 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { props, run, theme, focused, panes, home, exec, readTextFile, notify, checking, window, nextCommand } from "herdr";
 import { parse, chip, line, focusTarget, RESULT_S } from "./state.js";
+import { runPeerlink } from "./peerlink.js";
 
 const LINE_BLOCK = "voice-status";
 const statePath = () => `${home()}/.peerlink/voice.json`;
-const peerlinkRun = (args, timeout) => exec(`${home()}/.peerlink/bin/peerlink`, args, { timeout }).catch(() => null);
+const onWindows = () => { try { const p = window()?.platform; if (p) return p === "windows"; } catch {} return /^[a-z]:[\\/]|\\/i.test(home() || ""); };
+const herdr = { exec, readTextFile, notify, home, windows: onWindows };
+const peerlinkRun = (args, timeout) => runPeerlink(herdr, args, { timeout, title: "Voice" });
 const peerlink = (...args) => peerlinkRun(["voice", ...args], 15000);
 const now = () => Date.now() / 1000;
 
