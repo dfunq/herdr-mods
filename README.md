@@ -126,6 +126,15 @@ The header now spans the window's full width, and the work toolbar, the Jira and
 
 In the Spaces list, drop a space on the middle of another space's row to nest it there; the top and bottom edges of a row still reorder. Right-click a space for **Nest under…** and **Move to top level** (and **More** for Herdr's own space items). peerlink keeps the nesting and the list draws what peerlink says, so a nesting made in peerlink's web UI shows here within a few seconds and the other way round. peerlink only lets herdr move spaces herdr made: a space with a lead, one set in the web UI or a `.peerlink` file, or one a named agent sits in stays where it is, and spaces on different machines can't nest. It needs a peerlink with herdr nesting (it reads the shared key `peerlink.nest`); an older peerlink ignores the requests.
 
+## Voice (0.10.0, with peerlink's Voice setting)
+
+The **voice** mod shows peerlink's dictation. Turn Voice on in peerlink's web UI (Settings › Voice: off by default, and only switched there). Then you talk, and what you say is typed into the agent tab in focus as `[voice] …`. Replies stay text. Two copies sit in `herdr-work`:
+
+- a **mic chip** right of the Terminal | Board switch, showing where what you say goes (the agent in focus, or "no agent here" for a shell, a file or a board, which never get text). While it hears you, it pulses and names the tab it locked when you started speaking. Click it to pause or resume the microphone, or to cancel what's waiting. It can't switch Voice on.
+- a **line just above the status bar**, shown only when there's something on it: "heard: “…” · sending to … in 2s · Esc cancels", then "sent", "cancelled" or "no agent here" for a few seconds. While something waits to be sent, and a terminal had the keyboard, it takes the keyboard once, so **Esc** cancels; any other key goes on to that terminal, and focus goes back there. A cmd or ctrl shortcut is never typed into the terminal: focus goes back and the app gets it. With a file, a board or a form in focus it leaves the keyboard alone (cancel from the chip or the palette).
+
+It reads `~/.peerlink/voice.json` and runs `peerlink voice cancel|pause|resume`. The palette has **Voice: cancel what's waiting to be sent** and **Voice: pause or resume the microphone** (bind a key to `voice.cancel` or `voice.toggle` in keys.json if you like). Install herdr mods adds both blocks to an existing `herdr-work` (steps `voice: chip` and `voice: line`); restart the herdr app to see them.
+
 ## Upgrading layouts
 A layout you have is yours: herdr-app saves your arrangement into it, so Install herdr mods never replaces it. Instead, `layouts/upgrades.json` lists named steps per layout, and peerlink's Install herdr mods applies each step you haven't had yet, after backing the layout up. Steps are data, never code:
 - `insert` adds a block under `parent`, `before` or `after` a sibling, only if no block with its id exists anywhere, so a block you moved stays where you put it.
