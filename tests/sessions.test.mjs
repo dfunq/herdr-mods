@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  alreadyContinues, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
+  agentArgv, alreadyContinues, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
   parseEtime, parseSnapshot, parseWindowsCommandLine, restoreArgv, sameCwd, sameProgram, windowsProgramKey,
   withChildAgents, wrapForShell,
 } from "../mods/sessions/logic.js";
@@ -208,4 +208,38 @@ test("withChildAgents leaves terminals alone without a process list, a pid, or w
   assert.deepEqual(withChildAgents(terminals, processes), terminals);
   const noPid = win.map(({ pid, ...t }) => t);
   assert.deepEqual(withChildAgents(noPid, processes), noPid);
+});
+
+// What a Windows save held when herdr saw Claude only by its status report: the shell's own command line.
+const PWSH = ["C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe", "-NoExit", "-Command", "$global:__hc_prompt = $function:prompt"];
+
+test("an agent's command is never its terminal's shell: restore starts the agent by name", () => {
+  const broken = { agent: true, program: "claude-code", app: "claude-code", argv: PWSH, command: PWSH[0] };
+  assert.deepEqual(baseRestoreArgv(broken, {}), ["claude", "--continue"]);
+  assert.deepEqual(baseRestoreArgv({ ...broken, program: "codex", app: "codex" }, {}), ["codex", "resume", "--last"]);
+  assert.deepEqual(baseRestoreArgv(broken, { sessions: { continue: { "claude-code": false } } }), ["claude"]);
+  assert.equal(agentArgv(PWSH, "claude-code"), null);
+  assert.equal(agentArgv(["/bin/zsh", "-l"], "claude"), null);
+  assert.equal(agentArgv(["cmd.exe", "/k"], "claude"), null);
+});
+
+test("a shell that wraps the agent, or the agent itself, is kept", () => {
+  const wrapped = ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "claude", "--model", "opus"];
+  assert.deepEqual(agentArgv(wrapped, "claude"), wrapped);
+  assert.deepEqual(agentArgv(["pwsh.exe", "-Command", "C:\\bin\\claude.exe"], "claude-code"), ["pwsh.exe", "-Command", "C:\\bin\\claude.exe"]);
+  assert.deepEqual(agentArgv(["claude", "--model", "opus"], "claude"), ["claude", "--model", "opus"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude", argv: ["claude", "--model", "opus"] }, {}), ["claude", "--continue", "--model", "opus"]);
+});
+
+test("on Windows, a pane herdr knows as Claude only by its report is saved without the shell's command line", () => {
+  const winShell = { key: "shell", name: "pwsh.exe", shell: false, agent: false };
+  const spaces = [{ id: "s1", index: 0, name: "org", folder: "C:\\w", machine: null, tabs: [{ id: "t1", index: 0, name: "CEO" }] }];
+  const panes = [{ pane: "p1", tab: "t1", terminal: "a1", cwd: "C:\\w", program: winShell }];
+  const terminals = [{ address: "a1", created_ms: 1, argv: PWSH, program: winShell, status: { app: "claude-code" } }];
+  const [pane] = buildSnapshot({ spaces, panes, terminals, now: 1 }).spaces[0].tabs[0].panes;
+  assert.equal(pane.agent, true);
+  assert.equal(pane.program, "claude-code");
+  assert.equal(pane.argv, null);
+  assert.equal(pane.command, "claude");
+  assert.deepEqual(baseRestoreArgv(pane, {}), ["claude", "--continue"]);
 });
