@@ -293,3 +293,18 @@ test("a held command comes back as a shell in its folder, listed, and restoring 
   const agents = holdCommands(buildSnapshot({ ...live(), now: 1 }), {});
   assert.deepEqual(agents.held, ["api / 2: sleep 120"], "an agent and a shell are never held");
 });
+
+test("interpreters, clients and runners come back only bare; a shell only with flags", () => {
+  const ok = (argv) => mayRerun({ agent: false, argv }, {});
+  for (const argv of [["python3", "deploy.py"], ["node", "scripts/release.js"], ["psql", "-c", "DROP TABLE users"],
+    ["mysql", "-e", "DELETE FROM t"], ["sqlite3", "db", ".read wipe.sql"], ["redis-cli", "FLUSHALL"], ["mongosh", "--eval", "db.dropDatabase()"],
+    ["watch", "kubectl", "apply", "-f", "x"], ["tmux", "new", "make release"], ["irb", "x.rb"],
+    ["bash", "deploy.sh"], ["pwsh", "./x.ps1"], ["pwsh.exe", "-NoExit", "C:\\x.ps1"], ["zsh", "-l", "script.zsh"],
+    ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "python3", "deploy.py"]]) {
+    assert.equal(ok(argv), false, argv.join(" "));
+  }
+  for (const argv of [["python3"], ["node"], ["psql"], ["tmux"], ["bash"], ["bash", "-l"], ["pwsh.exe", "-NoExit", "-NoLogo"],
+    ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "python3"]]) {
+    assert.equal(ok(argv), true, argv.join(" "));
+  }
+});

@@ -258,27 +258,40 @@ export function parseSnapshot(raw) {
 // settings.json -> sessions.restore_programs adds more ("restore_programs": ["k9s"]).
 export const INTERACTIVE = new Set([
   "htop", "btop", "top", "atop", "glances", "macmon", "nvtop", "bottom", "btm", "k9s", "lazygit", "lazydocker", "tig",
-  "vim", "nvim", "vi", "nano", "micro", "hx", "helix", "emacs", "kak", "less", "more", "man", "watch", "tmux",
-  "ranger", "yazi", "lf", "nnn", "mc", "ncdu", "python", "python3", "ipython", "node", "irb", "psql", "mysql",
-  "sqlite3", "redis-cli", "mongosh",
+  "vim", "nvim", "vi", "nano", "micro", "hx", "helix", "emacs", "kak", "less", "more", "man",
+  "ranger", "yazi", "lf", "nnn", "mc", "ncdu",
+]);
+// Interpreters, database clients and runners: started again only bare (python3, psql), since with arguments
+// they run something (python3 deploy.py, psql -c 'DROP ...', watch kubectl apply, tmux new 'make release').
+export const BARE_ONLY = new Set([
+  "python", "python3", "ipython", "node", "irb", "psql", "mysql", "sqlite3", "redis-cli", "mongosh", "watch", "tmux",
 ]);
 const SHELL_RUNS = /^-(\w*c|command|file|encodedcommand|commandwithargs)$/i;
 
-// The program a saved argv runs: past a "$@" shell wrapper (zsh -lic '"$@"; exec "$0" -i' zsh <program> ...).
-export function programOf(argv) {
-  if (!Array.isArray(argv) || !argv.length) return null;
-  if (ANY_SHELL.test(argv[0]) && typeof argv[2] === "string" && argv[2].includes('"$@"')) return argv[4] ?? null;
-  return argv[0];
+// Where the program a saved argv runs starts: past a "$@" shell wrapper (zsh -lic '"$@"; exec "$0" -i' zsh <program> ...).
+function programStart(argv) {
+  return ANY_SHELL.test(argv[0]) && typeof argv[2] === "string" && argv[2].includes('"$@"') ? 4 : 0;
 }
 
-// Whether Restore may start this saved pane's command again: an agent, a plain shell, or an interactive program.
+// The program a saved argv runs, past a "$@" shell wrapper.
+export function programOf(argv) {
+  if (!Array.isArray(argv) || !argv.length) return null;
+  return argv[programStart(argv)] ?? null;
+}
+
+// Whether Restore may start this saved pane's command again: an agent, a plain shell (flags only), an interactive
+// program, or a bare interpreter or client.
 // Anything else (terraform apply, npm run deploy, git push, rm, a script) could do harm by running twice.
 export function mayRerun(saved, settings) {
   if (saved.agent || !saved.argv?.length) return true;
-  const program = programOf(saved.argv);
+  const at = programStart(saved.argv);
+  const program = saved.argv[at];
   if (!program) return false;
+  const args = saved.argv.slice(at + 1);
   const name = baseName(program);
-  if (ANY_SHELL.test(program)) return !saved.argv.some((a) => SHELL_RUNS.test(a));
+  // A plain shell has flags only: no script (bash deploy.sh, pwsh ./x.ps1) and nothing that runs a command.
+  if (ANY_SHELL.test(program)) return args.every((a) => a.startsWith("-") && !SHELL_RUNS.test(a));
+  if (BARE_ONLY.has(name)) return args.length === 0;
   const extra = settings?.sessions?.restore_programs;
   return INTERACTIVE.has(name) || (Array.isArray(extra) && extra.map(baseName).includes(name));
 }
