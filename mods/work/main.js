@@ -1,7 +1,7 @@
 // Read-only Jira panel: your open issues or the open sprint, plus quick lookup by key or text.
 // Jira: through Atlassian's twg CLI and your own twg login (see twg.js), as the GitHub tab uses gh.
 import { View, div, image, svg } from "gpui-kit";
-import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys, prsForKey, prColor, openUrl, shown, loadAgentNames, agentName, liveAgents } from "./github.js";
+import { installGithub, GH_ICON, enabled, jiraMax, tabOrder, linkCfg, ticketKeys, prsForKey, prColor, openUrl, shown, loadAgentNames, agentName, liveAgents, hasPeerlink } from "./github.js";
 import { v_flex, h_flex, InputState, Input, TextView, TextareaState, Textarea } from "gpui-base";
 import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./board.js";
 import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
@@ -125,7 +125,7 @@ const sprintChip = (sp, t) => {
     .bg(active ? "#579DFF26" : t.raised).text_color(active ? "#579DFF" : t.dim).child(active ? short : `Next: ${short}`);
 };
 
-// Send to agent: types the ticket (plus an optional prompt) into a live peerlink agent's terminal.
+// Send to agent: types the ticket (plus an optional prompt) into a live agent's terminal (herdr's agents; agents.js).
 // The default agent is set with the "Make default" checkbox in the send dialog (shared state "jira.send"); until set, the first live agent.
 // It is kept by name; one saved as an agent's id still finds its agent.
 const defaultAgent = () => agentName((shared("jira.send") || {}).agent || "");
@@ -228,6 +228,7 @@ export default class Jira extends View {
     try { this.tool = this.paneTool || localStorage.getItem("jira.tool") || "jira"; } catch { this.tool = "jira"; }
     this.ghInit(cx);
     if (checking()) return;
+    loadAgentNames(cx);  // finds out whether peerlink is installed, for its toolbar button
     cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "voice-toggle" || c === "voice-cancel") && !this.paneTool && !this.boardTab) this.voiceCommand(c); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); cx.notify(); } });
     this.load(cx);
     // Polls only while the window shows; a tick soon after it comes back catches up.
@@ -854,7 +855,7 @@ export default class Jira extends View {
     return v_flex().id("tb-voice").w(36).h(36).flex_none().gap(3).items_center().justify_center().rounded(8)
       .when(c.mode === "hearing", el => el.border(1).border_color(t.blocked))
       .hover(s => s.bg(t.hover)).tooltip(c.tip)
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!checking()) openPeerlink(); })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!checking() && hasPeerlink()) openPeerlink(); })
       .on_click(() => this.voiceClick())
       .child(svg(`mods/voice/icons/${c.icon}.svg`).w(18).h(18).text_color(color))
       // The dot: steady while it listens, pulsing while it hears you.
@@ -895,8 +896,8 @@ export default class Jira extends View {
       .child(div().flex_1())
       .child(this.icon("tb-refresh", "↻", cx => { this.load(cx); this.ghLoad(cx); }, { size: 16 }))
       .child(this.icon("tb-settings", "⚙", () => this.openGhSettings(), { size: 16 }))
-      .child(div().pb(8).child(v_flex().id("tb-peerlink").w(36).py(6).items_center().rounded(8).hover(s => s.bg(t.hover))
-        .on_click(() => { if (!checking()) openPeerlink(); }).child(image("mods/work/icons/peerlink.svg").w(18).h(18))));
+      .when(hasPeerlink(), el => el.child(div().pb(8).child(v_flex().id("tb-peerlink").w(36).py(6).items_center().rounded(8).hover(s => s.bg(t.hover))
+        .on_click(() => { if (!checking()) openPeerlink(); }).child(image("mods/work/icons/peerlink.svg").w(18).h(18)))));
   }
 
   // To Do grey, In Progress blue, In Review / QA purple, Done green.
