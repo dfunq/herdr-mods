@@ -120,10 +120,13 @@ function customContinue(settings, key) {
   return [];
 }
 
+// The built-in flags for an agent, own keys only (an agent named "constructor" has none).
+const builtIn = (key) => (Object.hasOwn(CONTINUE, key) ? CONTINUE[key] : undefined);
+
 export function continueArgs(settings, key) {
   const custom = customContinue(settings, key);
   if (custom !== undefined) return custom;
-  return CONTINUE[key] ?? [];
+  return builtIn(key) ?? [];
 }
 
 // The continue flags typed into Work settings › Sessions: split on spaces.
@@ -136,12 +139,12 @@ export function parseFlags(text) {
 export function continueRows(settings) {
   const configured = settings?.sessions?.continue;
   const own = configured && typeof configured === "object" && !Array.isArray(configured) ? configured : {};
-  const names = [...Object.keys(CONTINUE), ...Object.keys(own).filter((k) => !(k in CONTINUE)).sort()];
+  const names = [...Object.keys(CONTINUE), ...Object.keys(own).filter((k) => !Object.hasOwn(CONTINUE, k)).sort()];
   return names.map((agent) => {
     const flags = continueArgs(settings, agent);
     const custom = customContinue(settings, agent);
     const state = custom === undefined ? "default" : custom.length ? "custom" : "off";
-    return { agent, flags, defaults: CONTINUE[agent] ?? [], state };
+    return { agent, flags, defaults: builtIn(agent) ?? [], state };
   });
 }
 
@@ -159,7 +162,7 @@ export function withContinueEdit(settings, agent, edit) {
   else if (edit?.reset) value = undefined;
   else {
     const flags = parseFlags(edit?.flags);
-    const defaults = CONTINUE[agent];
+    const defaults = builtIn(agent);
     if (!flags.length) value = false;
     else if (defaults && flags.join(" ") === defaults.join(" ")) value = undefined;
     else value = flags;

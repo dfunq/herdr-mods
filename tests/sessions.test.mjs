@@ -359,3 +359,12 @@ test("typing the built-in flags back is a reset, not an override", () => {
   const settings = { sessions: { continue: { codex: ["resume"] } } };
   assert.deepEqual(withContinueEdit(settings, "codex", { flags: "resume --last" }).sessions, {});
 });
+
+test("an agent named like an Object property has no built-in flags", () => {
+  const settings = { sessions: { continue: { constructor: ["-c"], toString: false } } };
+  const by = Object.fromEntries(continueRows(settings).map((r) => [r.agent, r]));
+  assert.deepEqual(by.constructor, { agent: "constructor", flags: ["-c"], defaults: [], state: "custom" });
+  assert.deepEqual(by.toString, { agent: "toString", flags: [], defaults: [], state: "off" });
+  assert.deepEqual(continueArgs({}, "constructor"), []);
+  assert.deepEqual(withContinueEdit({}, "valueOf", { flags: "-c" }).sessions.continue, { valueOf: ["-c"] });
+});
