@@ -286,15 +286,16 @@ test("an interactive program comes back only without an argument that runs somet
     ["emacs", "--batch", "-f", "x"], ["less", "+!cmd", "log"], ["less", "++!cmd"], ["more", "+!x", "f"], ["less", "-o", "out", "f"],
     ["less", "-Ro", "out"], ["less", "--log-file=x"], ["less", "--lesskey-src=k"], ["man", "-P", "sh -c x", "ls"],
     ["man", "--pager=x", "ls"], ["kak", "-e", "%sh{x}"], ["ranger", "--cmd=shell x"], ["lf", "-command", "!x"], ["nnn", "-P", "p"],
-    ["micro", "-plugin", "install", "x"], ["ncdu", "-o", "out"], ["C:\\bin\\nvim.exe", "-c", "!x"],
+    ["micro", "-plugin", "install", "x"], ["vim", "+/x/|!touch y", "f"], ["nvim", "+/x"], ["kak", "-f", "!x"], ["kak", "-p", "s"],
+    ["ranger", "-r", "conf"], ["ranger", "--confdir=conf"], ["lf", "-remote", "send $x"], ["micro", "-config-dir", "d"], ["micro", "-clean"], ["ncdu", "-o", "out"], ["C:\\bin\\nvim.exe", "-c", "!x"],
     ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "vim", "-c", "!x"]]) {
     assert.equal(ok(argv), false, argv.join(" "));
   }
   for (const argv of [["vim", "notes.md"], ["vim", "-R", "a", "b"], ["vim", "-O2", "a", "b"], ["vim", "+42", "x.js"], ["vim", "+"],
-    ["nvim", "+/TODO", "x"], ["nvim", "--clean", "."], ["vim", "-d", "a", "b"], ["vim", "--", "-c"], ["emacs", "-nw", "x"],
+    ["nvim", "--clean", "."], ["vim", "-d", "a", "b"], ["vim", "--", "-c"], ["emacs", "-nw", "x"],
     ["emacs", "+10:2", "x"], ["emacs", "-Q", "notes.org"], ["less", "-R", "log"], ["less", "+F", "log"], ["less", "+G", "-N", "log"],
     ["less", "--RAW-CONTROL-CHARS", "log"], ["more", "+12", "f"], ["man", "ls"], ["man", "5", "crontab"], ["kak", "x"],
-    ["ranger", "."], ["lf"], ["nnn", "-d"], ["micro", "+3", "x"], ["ncdu", "-x", "/"], ["htop", "-d", "10"],
+    ["ranger", "."], ["ranger", "-c", "."], ["lf"], ["lf", "-single", "."], ["kak", "-n", "+3", "x"], ["micro", "-tabsize", "4", "x"], ["nnn", "-d"], ["micro", "+3", "x"], ["ncdu", "-x", "/"], ["htop", "-d", "10"],
     ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "nvim", "-R", "."]]) {
     assert.equal(ok(argv), true, argv.join(" "));
   }

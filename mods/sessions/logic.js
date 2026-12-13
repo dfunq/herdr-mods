@@ -320,9 +320,10 @@ const SHELL_RUNS = /^-(\w*c|command|file|encodedcommand|commandwithargs)$/i;
 
 // Arguments that make an interactive program run something as it starts: vim -c '!make deploy', nvim +'!rm x',
 // less '+!cmd', emacs --eval, kak -e, a man pager. A saved pane with one comes back as a shell (holdCommands).
-// Editors take only file operands and the flags listed; the others take anything but the arguments named.
+// Editors and file managers that load commands take only file operands and the flags listed (vim '+/x/|!cmd'
+// runs one, so not even a search); the others take anything but the arguments named.
 // Everything after "--" is a file. sessions.restore_programs entries are the user's own and take any arguments.
-const VI_SAFE = (a) => /^-[RrnNoOpdbMmZyAH]+\d*$/.test(a) || /^--(clean|noplugin|not-a-term)$/.test(a) || /^\+(\d*|\/.*)$/.test(a);
+const VI_SAFE = (a) => /^-[RrnNoOpdbMmZyAH]+\d*$/.test(a) || /^--(clean|noplugin|not-a-term)$/.test(a) || /^\+\d*$/.test(a);
 const PAGER_RUNS = (a) => (a.startsWith("+") && !/^\+(\d+|[FGg])$/.test(a)) || (/^-[^-]/.test(a) && /[oOkTt]/.test(a)) ||
   (a.startsWith("--") && !/^--(RAW-CONTROL-CHARS|raw-control-chars|quit-if-one-screen|chop-long-lines|no-init|ignore-case|IGNORE-CASE|LINE-NUMBERS|line-numbers|follow-name|mouse|use-color)$/.test(a));
 const ARG_RUNS = {
@@ -330,11 +331,11 @@ const ARG_RUNS = {
   emacs: (a) => !/^(-nw|--no-window-system|-q|--no-init-file|-Q|--quick|-nsl|--no-site-file|--no-site-lisp|--no-splash|--debug-init|\+\d+(:\d+)?)$/.test(a),
   less: PAGER_RUNS, more: PAGER_RUNS,
   man: (a) => /^--./.test(a) || /^-[^-]*[PHC]/.test(a),
-  kak: (a) => /^-[^-]*[eE]/.test(a),
-  ranger: (a) => /^--cmd/.test(a),
-  lf: (a) => /^--?(command|config)/.test(a),
+  kak: (a) => !/^(-n|-ro|-s|-c|\+\d+(:\d+)?)$/.test(a),
+  ranger: (a) => !/^(-c|--clean|-d|--debug|--selectfile(=.*)?)$/.test(a),
+  lf: (a) => !/^--?single$/.test(a),
   nnn: (a) => /^-[^-]*P/.test(a),
-  micro: (a) => /^-plugin$/.test(a),
+  micro: (a) => /^--?(plugin|config-dir|clean|profile)(=|$)/.test(a),
   ncdu: (a) => /^-[^-]*o/.test(a),
 };
 // Whether a saved interactive program's arguments include one that runs something (an operand is never one,
