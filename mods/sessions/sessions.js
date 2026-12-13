@@ -3,7 +3,8 @@
 // Modified for herdr-mods: the pure parts moved to logic.js; this file keeps what talks to the app.
 // Changed: the app's age on Windows comes from PowerShell (theirs skipped auto-restore there); the
 // start a restore was done for is kept as a time, give or take 5 s, so a second copy of the block
-// (or a mod reload) doesn't restore again; pane opening is one helper (openPane). On Windows, where herdr
+// (or a mod reload) doesn't restore again; pane opening is one helper (openPane). Restore starts again only
+// agents, shells and interactive programs; any other saved command gets a shell in its folder (holdCommands). On Windows, where herdr
 // reports only a terminal's shell, the agent running in it is found in Windows' process list (liveTerminals).
 //
 // Save and restore every space, tab and running program, on this computer and
@@ -19,7 +20,7 @@ import {
 } from "herdr";
 import {
   buildSnapshot, countPrograms, findSpace, findTab, parseEtime, parseSnapshot, POSIX_SHELL,
-  restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, withChildAgents,
+  holdCommands, restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, withChildAgents,
 } from "./logic.js";
 
 let busy = null;   // "save" | "restore" while an operation runs
@@ -419,13 +420,15 @@ export async function restoreSession({ cx, auto = false } = {}) {
     shells: new Map(), machine: null, shell: null, spaceName: null,
   };
   try {
-    const snapshot = await readSnapshot();
-    if (!snapshot) {
+    const saved = await readSnapshot();
+    if (!saved) {
       if (!auto) notify({ title: "No saved sessions", body: "Save sessions first.", level: "info" });
       return false;
     }
     let settings = {};
     try { settings = (await readSettings()).data; } catch {}
+    // Never run a saved command like a deploy again: those panes come back as shells in their folders.
+    const { snapshot, held } = holdCommands(saved, settings);
     if (auto && cx) await waitForMachines(cx, snapshot);
     const claimed = new Set();
     for (const savedSpace of snapshot.spaces) {
@@ -445,10 +448,13 @@ export async function restoreSession({ cx, auto = false } = {}) {
     const errorText = ctx.errors.length
       ? ` · ${ctx.errors.length} ${ctx.errors.length === 1 ? "program" : "programs"} failed${firstError ? `: ${firstError}${ctx.errors.length > 1 ? ` (+${ctx.errors.length - 1} more)` : ""}` : ""}`
       : "";
+    const heldText = held.length
+      ? ` · ${held.length} ${held.length === 1 ? "command" : "commands"} not run again (a shell is open there): ${held[0]}${held.length > 1 ? ` (+${held.length - 1} more)` : ""}`
+      : "";
     if (changed || !auto || ctx.errors.length) {
       notify({
         title: ctx.errors.length ? (changed ? "Sessions partly restored" : "Couldn't restore sessions") : changed ? "Sessions restored" : "Sessions already open",
-        body: `${ctx.spaces} new ${ctx.spaces === 1 ? "space" : "spaces"} · ${count} ${count === 1 ? "program" : "programs"} started${ctx.skipped ? ` · ${ctx.skipped} already running` : ""}${errorText}`,
+        body: `${ctx.spaces} new ${ctx.spaces === 1 ? "space" : "spaces"} · ${count} ${count === 1 ? "program" : "programs"} started${ctx.skipped ? ` · ${ctx.skipped} already running` : ""}${heldText}${errorText}`,
         level: ctx.errors.length ? "warning" : "success",
       });
     }

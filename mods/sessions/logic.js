@@ -3,7 +3,8 @@
 // Modified for herdr-mods: the parts of sessions.js that don't touch the app, moved here so they run
 // under `node` (tests/sessions.test.mjs). The live lists (spaces, panes, terminals) come in as
 // arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
-// Added: parseEtime (was inline in appAge) and countPrograms; agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
+// Added: parseEtime (was inline in appAge) and countPrograms; holdCommands (restore starts only agents and
+// interactive programs, never a saved command like a deploy); agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
 // agent in a Windows terminal (where herdr reports only the shell) is saved and matched.
 
 export const SNAPSHOT_VERSION = 1;
@@ -251,6 +252,53 @@ export function parseSnapshot(raw) {
   } catch {
     return null;
   }
+}
+
+// Programs Restore starts again besides agents: ones you look at or edit in, which do nothing by running again.
+// settings.json -> sessions.restore_programs adds more ("restore_programs": ["k9s"]).
+export const INTERACTIVE = new Set([
+  "htop", "btop", "top", "atop", "glances", "macmon", "nvtop", "bottom", "btm", "k9s", "lazygit", "lazydocker", "tig",
+  "vim", "nvim", "vi", "nano", "micro", "hx", "helix", "emacs", "kak", "less", "more", "man", "watch", "tmux",
+  "ranger", "yazi", "lf", "nnn", "mc", "ncdu", "python", "python3", "ipython", "node", "irb", "psql", "mysql",
+  "sqlite3", "redis-cli", "mongosh",
+]);
+const SHELL_RUNS = /^-(\w*c|command|file|encodedcommand|commandwithargs)$/i;
+
+// The program a saved argv runs: past a "$@" shell wrapper (zsh -lic '"$@"; exec "$0" -i' zsh <program> ...).
+export function programOf(argv) {
+  if (!Array.isArray(argv) || !argv.length) return null;
+  if (ANY_SHELL.test(argv[0]) && typeof argv[2] === "string" && argv[2].includes('"$@"')) return argv[4] ?? null;
+  return argv[0];
+}
+
+// Whether Restore may start this saved pane's command again: an agent, a plain shell, or an interactive program.
+// Anything else (terraform apply, npm run deploy, git push, rm, a script) could do harm by running twice.
+export function mayRerun(saved, settings) {
+  if (saved.agent || !saved.argv?.length) return true;
+  const program = programOf(saved.argv);
+  if (!program) return false;
+  const name = baseName(program);
+  if (ANY_SHELL.test(program)) return !saved.argv.some((a) => SHELL_RUNS.test(a));
+  const extra = settings?.sessions?.restore_programs;
+  return INTERACTIVE.has(name) || (Array.isArray(extra) && extra.map(baseName).includes(name));
+}
+
+// The snapshot Restore works from: a pane whose command mustn't run again becomes a plain shell in its folder
+// (so matching and restoring twice treat it as one), and is listed in held as "space / tab: command".
+export function holdCommands(snapshot, settings) {
+  const held = [];
+  const spaces = snapshot.spaces.map((space) => ({
+    ...space,
+    tabs: space.tabs.map((tab) => ({
+      ...tab,
+      panes: tab.panes.map((pane) => {
+        if (mayRerun(pane, settings)) return pane;
+        held.push(`${space.name} / ${tab.name}: ${pane.argv.join(" ").slice(0, 120)}`);
+        return { ...pane, argv: null, command: null, agent: false, program: "shell", app: null };
+      }),
+    })),
+  }));
+  return { snapshot: { ...snapshot, spaces }, held };
 }
 
 export function countPrograms(snapshot) {

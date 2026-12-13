@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  agentArgv, agentIndex, alreadyContinues, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
+  agentArgv, agentIndex, alreadyContinues, holdCommands, mayRerun, programOf, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
   parseEtime, parseSnapshot, parseWindowsCommandLine, restoreArgv, sameCwd, sameProgram, windowsProgramKey,
   withChildAgents, wrapForShell,
 } from "../mods/sessions/logic.js";
@@ -258,4 +258,38 @@ test("continue flags go right after the agent, never after a shell that wraps it
   assert.equal(agentIndex(["claude", "-c"], "claude"), 0);
   assert.equal(agentIndex(zsh, "claude"), 4);
   assert.equal(agentIndex(["zsh", "-l"], "claude"), -1);
+});
+
+test("restore never runs a saved command like a deploy again: only agents, shells and interactive programs", () => {
+  const ok = (argv, extra) => mayRerun({ agent: false, argv }, extra ?? {});
+  for (const argv of [["terraform", "apply"], ["npm", "run", "deploy"], ["git", "push", "--force"], ["rm", "-rf", "build"],
+    ["./deploy.sh"], ["bash", "-c", "make release"], ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "terraform", "apply"],
+    ["pwsh.exe", "-Command", "Remove-Item x"], ["sleep", "120"]]) {
+    assert.equal(ok(argv), false, argv.join(" "));
+  }
+  for (const argv of [["htop"], ["/opt/homebrew/bin/btop"], ["vim", "notes.md"], ["macmon"], ["less", "log"], ["zsh", "-l"],
+    ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "nvim", "."], ["C:\\bin\\nvim.exe"]]) {
+    assert.equal(ok(argv), true, argv.join(" "));
+  }
+  assert.equal(mayRerun({ agent: true, argv: ["claude", "--model", "opus"] }, {}), true);
+  assert.equal(mayRerun({ agent: false, argv: null }, {}), true);
+  assert.equal(ok(["k9s"], { sessions: { restore_programs: ["/usr/local/bin/k9s"] } }), true, "settings can add one");
+  assert.equal(ok(["cswap"]), false);
+  assert.equal(programOf(["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "htop"]), "htop");
+});
+
+test("a held command comes back as a shell in its folder, listed, and restoring twice matches that shell", () => {
+  const snap = buildSnapshot({ ...live(), now: 1 });
+  snap.spaces[0].tabs[1].panes[0].argv = ["terraform", "apply"];
+  const { snapshot, held } = holdCommands(snap, {});
+  assert.deepEqual(held, ["api / 2: terraform apply"]);
+  const pane = snapshot.spaces[0].tabs[1].panes[0];
+  assert.equal(pane.argv, null);
+  assert.equal(pane.cwd, "/w/api/src");
+  assert.equal(baseRestoreArgv(pane, {}), null, "opens a plain shell");
+  assert.equal(snap.spaces[0].tabs[1].panes[0].argv[0], "terraform", "the saved file itself is unchanged");
+  const shellPane = { pane: "p9", tab: "t2", terminal: "a9", cwd: "/w/api/src", program: shell };
+  assert.equal(sameProgram(pane, shellPane, { address: "a9", program: shell, foreground: { name: "zsh", argv: ["zsh"] } }), true);
+  const agents = holdCommands(buildSnapshot({ ...live(), now: 1 }), {});
+  assert.deepEqual(agents.held, ["api / 2: sleep 120"], "an agent and a shell are never held");
 });
