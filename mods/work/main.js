@@ -8,6 +8,7 @@ import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError,
 import { search, getIssue, onWindows, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { runPeerlink } from "./peerlink.js";
 import { parse as voiceParse, chip as voiceChip, line as voiceLine, focusTarget, RESULT_S } from "./voice-state.js";
+import { pickSource, herdrStatePath, peerlinkStatePath, runVoice, PEERLINK } from "./voice-source.js";
 import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused, layoutOptions } from "herdr";
 
 const STRIP = 48;
@@ -40,10 +41,12 @@ const TWG_DOCS = "https://developer.atlassian.com/cloud/twg-cli/getting-started/
 // peerlink's web UI, with its own sign-in: peerlink asks on screen, then the browser opens signed in.
 // mods/work/peerlink.js runs it: launch.json's Python and daemon, else the launcher (peerlink.cmd on Windows).
 const openPeerlink = () => runPeerlink({ exec, readTextFile, notify, home, windows: onWindows }, ["web"], { timeout: 120000 });
-// Voice: the toolbar's mic, at the top of the strip, is peerlink's dictation (state in ~/.peerlink/voice.json, which
-// the daemon writes). It also shows and hides the voice mod's "heard" line above the status bar (block voice-status).
+// Voice: the toolbar's mic, at the top of the strip, is herdr voice's dictation (~/.herdr-voice, run by voiced.py; or an
+// older peerlink's own while that one is on: voice-source.js). It also shows and hides the voice mod's "heard" line
+// above the status bar (block voice-status).
 const VOICE_LINE = "voice-status";
-const voice = (...args) => runPeerlink({ exec, readTextFile, notify, home, windows: onWindows }, ["voice", ...args], { timeout: 15000, title: "Voice" });
+const voiceHost = { exec, readTextFile, notify, home, windows: onWindows };
+const readOr = async path => { try { return (await readTextFile(path)) || ""; } catch { return ""; } };
 const nowS = () => Date.now() / 1000;
 // A twg failure as the panel words it: the two sign-in states get their own screen.
 const why = e => { const m = String(e?.message || e); return m === NO_LOGIN ? "Sign in to twg first: run twg login in a terminal." : m === NO_TWG ? "Install twg first (see the Jira tab)."
@@ -810,7 +813,9 @@ export default class Jira extends View {
 
   // The mic reads voice.json every 250 ms while Voice is on (the line counts down), every 3 s while it's off.
   voiceInit(cx) {
-    this.voiceRaw = ""; this.voiceV = {}; this.voiceLineShown = null;
+    this.voiceRaw = ""; this.voiceV = {}; this.voiceLineShown = null; this.voiceSource = "herdr";
+    // Starts herdr voice's service if Voice is on and it isn't running (after a restart, or an upgrade of its code).
+    runVoice(voiceHost, "herdr", ["ensure"], { quiet: true });
     this.voiceRead(cx);
     cx.timer.every(250, cx => {
       if (window() && window().visible === false) return;
@@ -821,10 +826,11 @@ export default class Jira extends View {
 
   voiceRead(cx) {
     cx.spawn(async cx => {
-      const text = (await readTextFile(`${home()}/.peerlink/voice.json`)) || "";
+      const picked = pickSource(await readOr(herdrStatePath(home(), onWindows())), await readOr(peerlinkStatePath(home())));
+      const text = picked.source + picked.text;
       const last = this.voiceV.last, recent = Boolean(last && nowS() - (last.at || 0) < RESULT_S + 1);
       if (text === this.voiceRaw && !this.voiceV.pending && !recent) return;
-      this.voiceRaw = text; this.voiceV = voiceParse(text);
+      this.voiceRaw = text; this.voiceSource = picked.source; this.voiceV = { ...voiceParse(picked.text), source: picked.source };
       // The line block shows while there's something on it.
       const want = Boolean(voiceLine(this.voiceV, nowS()));
       if (want !== this.voiceLineShown) { this.voiceLineShown = want; run(want ? "layout.show" : "layout.hide", { id: VOICE_LINE }); }
@@ -833,17 +839,26 @@ export default class Jira extends View {
   }
 
   // A click (or work.voice-toggle) pauses or resumes the microphone, or drops what's waiting to be sent.
+  voiceAct(what) { return runVoice(voiceHost, this.voiceSource, [what]); }
+
   voiceClick() {
     const c = voiceChip(this.voiceV, null);
-    if (c.mode === "pending" || c.mode === "queued") voice("cancel");
-    else if (c.mode === "paused") voice("resume");
-    else if (["listening", "hearing", "starting", "error", "warn"].includes(c.mode)) voice("pause");
-    else notify({ title: "Voice", body: c.tip, level: "info" });
+    if (c.mode === "pending" || c.mode === "queued") this.voiceAct("cancel");
+    else if (c.mode === "paused") this.voiceAct("resume");
+    else if (["listening", "hearing", "starting", "error", "warn"].includes(c.mode)) this.voiceAct("pause");
+    else this.voiceSettings();
+  }
+
+  // The Voice settings: the work settings' Voice tab, or peerlink's web UI for its own voice.
+  voiceSettings() {
+    if (checking()) return;
+    if (this.voiceSource === PEERLINK) openPeerlink();
+    else this.openGhSettings("voice");
   }
 
   voiceCommand(c) {
-    if (c === "voice-cancel") voice("cancel");
-    else voice(this.voiceV.paused ? "resume" : "pause");
+    if (c === "voice-cancel") this.voiceAct("cancel");
+    else this.voiceAct(this.voiceV.paused ? "resume" : "pause");
   }
 
   micButton() {
@@ -855,7 +870,7 @@ export default class Jira extends View {
     return v_flex().id("tb-voice").w(36).h(36).flex_none().gap(3).items_center().justify_center().rounded(8)
       .when(c.mode === "hearing", el => el.border(1).border_color(t.blocked))
       .hover(s => s.bg(t.hover)).tooltip(c.tip)
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!checking() && hasPeerlink()) openPeerlink(); })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.voiceSettings(); })
       .on_click(() => this.voiceClick())
       .child(svg(`mods/voice/icons/${c.icon}.svg`).w(18).h(18).text_color(color))
       // The dot: steady while it listens, pulsing while it hears you.

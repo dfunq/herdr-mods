@@ -86,3 +86,26 @@ test("the check couldn't tell: it says why", () => {
   assert.deepEqual(checkLines({ ok: false, why: "couldn't reach origin (no answer)" }).lines, ["Couldn't check for updates: couldn't reach origin (no answer)."]);
   assert.deepEqual(checkLines(null, { code: -1, error: "spawn python3 ENOENT" }).lines, ["Couldn't check for updates: spawn python3 ENOENT"]);
 });
+
+import { voiceStatus, modelLabel, voiceTimings } from "../mods/work/settings.js";
+
+test("the Voice tab says where the helper is", () => {
+  assert.equal(voiceStatus({}).state, "off");
+  assert.equal(voiceStatus({ helper: "installing", install: "fetching numpy" }).text, "Installing: fetching numpy…");
+  assert.equal(voiceStatus({ installed: true, fetch: { model: "small.en", done: 50, total: 200 } }).text, "Fetching small.en: 25%");
+  assert.equal(voiceStatus({ installed: true, on: true, error: "peerlink's own voice is still on, so this one waits" }).state, "waiting");
+  assert.equal(voiceStatus({ installed: true, on: true, error: "boom" }).state, "error");
+  assert.equal(voiceStatus({ installed: true, on: false }).state, "ready");
+  assert.equal(voiceStatus({ installed: true, on: true, paused: true }).state, "paused");
+  assert.equal(voiceStatus({ installed: true, on: true, helper: "running", device: "USB mic" }).text, "Listening on USB mic.");
+  assert.equal(voiceStatus({ installed: true, on: true, helper: "starting" }).busy, true);
+});
+
+test("models and timings as the Voice tab shows and checks them", () => {
+  assert.equal(modelLabel({ name: "small.en", mb: 488, about: "more accurate" }), "small.en · 488 MB · more accurate");
+  assert.deepEqual(voiceTimings("2", "1.2"), { voice_send_delay: 2, voice_pause: 1.2 });
+  assert.deepEqual(voiceTimings(" 0 ", "3"), { voice_send_delay: 0, voice_pause: 3 });
+  assert.match(voiceTimings("11", "1").error, /0 to 10/);
+  assert.match(voiceTimings("1", "0.2").error, /0.6 to 3/);
+  assert.match(voiceTimings("soon", "1").error, /0 to 10/);
+});

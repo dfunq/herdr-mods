@@ -1,4 +1,5 @@
-// What the voice mic and the "heard" line show, worked out from peerlink's ~/.peerlink/voice.json and the focused
+// What the voice mic and the "heard" line show, worked out from the voice state (source.js: herdr voice's, or an older
+// peerlink's while that one is on) and the focused
 // pane. The same file sits in mods/voice/state.js and mods/work/voice-state.js (a mod loads only its own folder; the
 // work toolbar draws the mic); tests/voice.test.mjs checks the two copies match. Pure, so the tests run it under node.
 
@@ -25,18 +26,21 @@ export function focusTarget(f, panes) {
 const secs = (x, d) => `${Number.isFinite(Number(x)) ? Number(x) : d}s`;
 
 // The input and timings, for the chip's tooltip.
+// Where Voice is set up: the work settings, or peerlink's web UI while peerlink's own voice is the one shown.
+export const where = v => (v && v.source === "peerlink" ? "peerlink's web UI, Settings › Voice" : "the work settings (the gear) › Voice");
+
 export function settingsTip(v) {
   v = v || {};
   const wait = Number(v.send_delay ?? 2);
-  return `Mic: ${v.device || v.input || "system default"} · ${wait > 0 ? `sends after ${secs(wait, 2)}` : "sends at once"} · a ${secs(v.pause, 1.2)} pause ends a sentence. Right-click for peerlink's Voice settings.`;
+  return `Mic: ${v.device || v.input || "system default"} · ${wait > 0 ? `sends after ${secs(wait, 2)}` : "sends at once"} · a ${secs(v.pause, 1.2)} pause ends a sentence. Right-click for the Voice settings.`;
 }
 
 // The chip: {mode, label, icon, pulse, tip}. mode is off, install, paused, error, warn, hearing, pending, queued,
 // starting or listening.
 export function chip(v, focus) {
   v = v || {};
-  if (!v.on) return { mode: "off", icon: "mic-off", label: "Voice off", pulse: false, tip: "Voice is off. Switch it on in peerlink's web UI, Settings › Voice." };
-  if (!v.installed) return { mode: "install", icon: "mic-off", label: "Voice: install", pulse: false, tip: "Install the voice helper in peerlink's web UI, Settings › Voice." };
+  if (!v.on) return { mode: "off", icon: "mic-off", label: "Voice off", pulse: false, tip: `Voice is off. Switch it on in ${where(v)}.` };
+  if (!v.installed) return { mode: "install", icon: "mic-off", label: "Voice: install", pulse: false, tip: `Install the voice helper in ${where(v)}.` };
   if (v.paused) return { mode: "paused", icon: "mic-off", label: "Paused", pulse: false, tip: "The microphone is off. Click to listen again." };
   if (v.error && v.helper !== "running") return { mode: "error", icon: "mic-off", label: "Voice error", pulse: false, tip: v.error };
   const set = settingsTip(v);
