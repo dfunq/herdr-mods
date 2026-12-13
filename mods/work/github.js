@@ -2,9 +2,10 @@
 // All data comes from the `gh` CLI (your own login). Watched repos live in shared state "github.watch".
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, window, layoutOptions, settings } from "herdr";
+import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, agents, window, layoutOptions, settings } from "herdr";
 import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
+import { listAgents, parseAgentNames, parseTreeNames } from "./agents.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
 
@@ -16,31 +17,25 @@ export const openUrl = url => {
 };
 // False only while the window is hidden; polling waits for it to come back.
 export const shown = () => { try { return window()?.visible !== false; } catch { return true; } };
-// peerlink labels each agent's terminal with the agent's id (a3); its name comes from ~/.peerlink/agents.json.
-let agentNames = {};
-// Every live peerlink agent's terminal, by address, as peerlink writes it to ~/.peerlink/herdr-tree.json: this has the
-// agents you started yourself in a herdr tab too, which carry no peerlink label.
-let treeNames = {};
+// Send to agent's list: herdr's own agents, named by peerlink when it is installed (agents.js).
+let agentNames = {}, treeNames = {}, peerlinkHere = false;
 export const loadAgentNames = async cx => {
-  try {
-    const d = JSON.parse(await readTextFile(`${home()}/.peerlink/agents.json`) || "{}");
-    agentNames = Object.fromEntries((d.agents || []).filter(a => a.id && a.name).map(a => [a.id, a.name]));
-  } catch {}
-  try {
-    const t = JSON.parse(await readTextFile(`${home()}/.peerlink/herdr-tree.json`) || "{}");
-    treeNames = t && typeof t.names === "object" && t.names ? t.names : {};
-  } catch {}
+  let a = "", t = "", l = "";
+  try { a = await readTextFile(`${home()}/.peerlink/agents.json`) || ""; } catch {}
+  try { t = await readTextFile(`${home()}/.peerlink/herdr-tree.json`) || ""; } catch {}
+  try { l = await readTextFile(`${home()}/.peerlink/launch.json`) || ""; } catch {}
+  agentNames = parseAgentNames(a); treeNames = parseTreeNames(t); peerlinkHere = Boolean(l.trim());
   cx?.notify();
 };
-// An agent's name, given its name or its id.
+// True once loadAgentNames found peerlink installed (its launch.json); the toolbar shows peerlink's button only then.
+export const hasPeerlink = () => peerlinkHere;
+// An agent's name, given its name or its peerlink id.
 export const agentName = v => agentNames[v] || v;
 export const liveAgents = () => {
-  const seen = new Set();
-  return terminals()
-    .filter(k => k.state === "live" && (k.labels?.["peerlink.agent"] || treeNames[k.address]))
-    .map(k => ({ name: k.labels?.["peerlink.agent"] ? agentName(k.labels["peerlink.agent"]) : treeNames[k.address], address: k.address, status: typeof k.status === "string" ? k.status : (k.status?.state || "") }))
-    .filter(a => a.name && !seen.has(a.address) && seen.add(a.address))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  let herdrAgents = [], all = [];
+  try { herdrAgents = agents() || []; } catch {}
+  try { all = terminals() || []; } catch {}
+  return listAgents({ herdrAgents, terminals: all, agentNames, treeNames });
 };
 const ago = iso => {
   const m = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
