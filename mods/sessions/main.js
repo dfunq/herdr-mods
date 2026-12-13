@@ -8,11 +8,12 @@
 // one auto-restore when Herdr starts, and answers the commands:
 //   sessions.save, sessions.restore (keys.json suggests ctrl-shift-s, ctrl-shift-r: merge it
 //   into herdr-app's keys.json to use them, as with the voice mod's),
-//   sessions.auto-on, sessions.auto-off, sessions.auto (toggle).
+//   sessions.auto-on, sessions.auto-off, sessions.auto (toggle),
+//   sessions.continue (applies shared sessions.continue_edit: an agent's continue flags).
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, shared, setShared, layout, nextCommand, checking } from "herdr";
-import { autoRestore, autoRestoreEnabled, saveSession, restoreSession, sessionSummary, setAutoRestore } from "./sessions.js";
+import { autoRestore, autoRestoreEnabled, editContinue, publishContinue, saveSession, restoreSession, sessionSummary, setAutoRestore } from "./sessions.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -35,6 +36,7 @@ export default class Sessions extends View {
       setShared("sessions.auto_restore", on);
       const summary = await sessionSummary();
       setShared("sessions.saved_at", summary?.saved_at ?? null);
+      await publishContinue();
       cx.notify();
       if (on) await autoRestore(cx);
     });
@@ -46,6 +48,11 @@ export default class Sessions extends View {
         else if (command === "auto") await setAutoRestore(shared("sessions.auto_restore") !== true);
         else if (command === "auto-on") await setAutoRestore(true);
         else if (command === "auto-off") await setAutoRestore(false);
+        else if (command === "continue") {
+          const edit = shared("sessions.continue_edit");
+          setShared("sessions.continue_edit", null);
+          await editContinue(edit);
+        }
         cx.notify();
       }
     });

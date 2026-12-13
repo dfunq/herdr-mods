@@ -5,7 +5,8 @@
 // arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
 // Added: parseEtime (was inline in appAge) and countPrograms; holdCommands (restore starts only agents and
 // interactive programs, never a saved command like a deploy); agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
-// agent in a Windows terminal (where herdr reports only the shell) is saved and matched.
+// agent in a Windows terminal (where herdr reports only the shell) is saved and matched; parseFlags, continueRows
+// and withContinueEdit, for editing each agent's continue flags in Work settings › Sessions.
 
 export const SNAPSHOT_VERSION = 1;
 
@@ -123,6 +124,52 @@ export function continueArgs(settings, key) {
   const custom = customContinue(settings, key);
   if (custom !== undefined) return custom;
   return CONTINUE[key] ?? [];
+}
+
+// The continue flags typed into Work settings › Sessions: split on spaces.
+export function parseFlags(text) {
+  return String(text ?? "").split(/\s+/).filter(Boolean);
+}
+
+// One row per agent for the Sessions tab: the built-in ones, then any only the person added.
+// state: "default" (no override), "custom" (own flags) or "off" (starts fresh).
+export function continueRows(settings) {
+  const configured = settings?.sessions?.continue;
+  const own = configured && typeof configured === "object" && !Array.isArray(configured) ? configured : {};
+  const names = [...Object.keys(CONTINUE), ...Object.keys(own).filter((k) => !(k in CONTINUE)).sort()];
+  return names.map((agent) => {
+    const flags = continueArgs(settings, agent);
+    const custom = customContinue(settings, agent);
+    const state = custom === undefined ? "default" : custom.length ? "custom" : "off";
+    return { agent, flags, defaults: CONTINUE[agent] ?? [], state };
+  });
+}
+
+// settings.json with one agent's continue flags changed, as a new object:
+//   { reset: true }  drops the override (the built-in flags come back),
+//   { off: true }    starts the agent fresh (false),
+//   { flags: "..." } its own flags; empty text means off, the built-in flags mean reset.
+export function withContinueEdit(settings, agent, edit) {
+  const next = JSON.parse(JSON.stringify(settings ?? {}));
+  const sessions = next.sessions && typeof next.sessions === "object" ? next.sessions : {};
+  const configured = sessions.continue && typeof sessions.continue === "object" && !Array.isArray(sessions.continue)
+    ? { ...sessions.continue } : {};
+  let value;
+  if (edit?.off) value = false;
+  else if (edit?.reset) value = undefined;
+  else {
+    const flags = parseFlags(edit?.flags);
+    const defaults = CONTINUE[agent];
+    if (!flags.length) value = false;
+    else if (defaults && flags.join(" ") === defaults.join(" ")) value = undefined;
+    else value = flags;
+  }
+  if (value === undefined) delete configured[agent];
+  else configured[agent] = value;
+  if (Object.keys(configured).length) sessions.continue = configured;
+  else delete sessions.continue;
+  next.sessions = sessions;
+  return next;
 }
 
 export function alreadyContinues(argv, args) {
