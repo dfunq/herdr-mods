@@ -176,7 +176,7 @@ export default class Jira extends View {
     }
     if (p?.ghSettings) {
       this.ghSettingsMode = true; this.overlay = p.overlay;
-      this.ghSettingsInit(cx);
+      this.ghSettingsInit(cx, p.tab);
       return;
     }
     if (p?.send) {

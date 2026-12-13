@@ -2,10 +2,11 @@
 // All data comes from the `gh` CLI (your own login). Watched repos live in shared state "github.watch".
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, agents, window, layoutOptions, settings } from "herdr";
+import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, agents, window, layoutOptions, settings, appHome } from "herdr";
 import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
 import { listAgents, parseAgentNames, parseTreeNames } from "./agents.js";
+import { STAMP, parseStamp, clonePath, installerCommand, parseResult, resultLines, named } from "./settings.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
 
@@ -238,8 +239,8 @@ export function installGithub(P) {
   P.openPR = function (repo, number) {
     openOverlay({ mod: "work", props: { pr: { repo, number } }, kind: "dialog", width: 1000, height: 760 });
   };
-  P.openGhSettings = function () {
-    openOverlay({ mod: "work", props: { ghSettings: true }, kind: "dialog", width: 480, height: 640 });
+  P.openGhSettings = function (tab) {
+    openOverlay({ mod: "work", props: { ghSettings: true, tab: typeof tab === "string" ? tab : "" }, kind: "dialog", width: 480, height: 640 });
   };
   P.sendPR = function (pr) {
     this.openSendItem({ key: `${pr.repository.nameWithOwner.split("/")[1]}#${pr.number}`, summary: pr.title, icon: GH_ICON, tint: true, line: prLine(pr) });
@@ -568,8 +569,9 @@ export function installGithub(P) {
   };
 
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
-  P.ghSettingsInit = function (cx) {
-    this.stTab = "jira";
+  P.ghSettingsInit = function (cx, tab) {
+    this.stTab = ["jira", "github", "linking", "agents", "mods"].includes(tab) ? tab : "jira";
+    this.modsRun = null;
     // Agents go by name here, as in the send dialog: the default saved is the name it looks for.
     this.defAgent = agentName((shared("jira.send") || {}).agent || "");
     this.agentList = liveAgents().map(a => a.name);
@@ -583,6 +585,7 @@ export function installGithub(P) {
     this.addInput = InputState.new({ placeholder: "owner/repo" });
     this.addInput.on("submit", (_e, cx) => this.addRepo(cx));
     if (checking()) return;
+    this.loadModsStamp(cx);
     cx.spawn(async cx => {
       await loadAgentNames();
       this.defAgent = agentName(this.defAgent); this.agentList = liveAgents().map(a => a.name);
@@ -591,6 +594,53 @@ export function installGithub(P) {
       if (!this.watchSet) this.watchSel = new Set(this.cands);
       cx.notify();
     });
+  };
+  // ---- herdr mods tab: versions, and Upgrade & re-install (settings.js) ----
+  P.loadModsStamp = function (cx) {
+    cx.spawn(async cx => {
+      let text = "";
+      try { text = await readTextFile(`${appHome()}/mods/${STAMP}`) || ""; } catch {}
+      this.modsStamp = parseStamp(text); this.modsStampRead = true;
+      cx.notify();
+    });
+  };
+  P.upgradeMods = function (cx) {
+    const clone = clonePath(this.modsStamp?.source, home());
+    if (!clone || this.modsRun?.busy) return;
+    this.modsRun = { busy: true };
+    cx.notify();
+    cx.spawn(async cx => {
+      const { cmd, args } = installerCommand(clone, onWindows());
+      let run;
+      try { run = await exec(cmd, args, { timeout: 180000, cwd: clone }); } catch (e) { run = { code: -1, stdout: "", stderr: "", error: String(e?.message || e) }; }
+      this.modsRun = { busy: false, ...resultLines(parseResult(run.stdout), run) };
+      this.loadModsStamp(cx);
+      cx.notify();
+    });
+  };
+  P.renderModsTab = function (t, heading, note) {
+    const st = this.modsStamp, loaded = shared("herdr-mods.loaded");
+    const run = this.modsRun;
+    const row = (label, value) => h_flex().px(4).pb(6).gap(8).text_size(12)
+      .child(div().w(90).flex_none().text_color(t.dim).child(label)).child(div().flex_1().truncate().child(value));
+    const body = v_flex()
+      .child(heading("VERSIONS"))
+      .child(row("Running", named(loaded && typeof loaded === "object" ? loaded : null)))
+      .child(row("Installed", this.modsStampRead ? named(st) : "…"))
+      .child(row("From", st?.source || "unknown"))
+      .child(div().h(10))
+      .child(heading("UPGRADE & RE-INSTALL HERDR MODS"));
+    if (!st?.source) {
+      return body.child(note(this.modsStampRead
+        ? "No install record yet, so there's no clone to upgrade from. Install once from your clone in a terminal: python3 installer/install.py (python on Windows)."
+        : "Reading the install record…"));
+    }
+    return body
+      .child(note("Brings your clone up to date when that's safe (a clean checkout of its main branch), then installs it: every mod, new layouts and the layout upgrades. What it replaces is backed up first, and nothing is deleted."))
+      .child(h_flex().px(4).pb(10).child(this.action("mods-upgrade", run?.busy ? "Upgrading…" : "Upgrade & re-install herdr mods", cx => this.upgradeMods(cx), true)))
+      .when(Boolean(run && !run.busy), el => el.child(v_flex().mx(4).p(10).gap(4).rounded(8).border(1)
+        .border_color(run.ok ? t.border : t.blocked)
+        .children((run.lines || []).map(l => div().text_size(11.5).text_color(run.ok ? t.foreground : t.blocked).child(l)))));
   };
   P.addRepo = function (cx) {
     const v = this.addInput.value().trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$|\/$/g, "");
@@ -603,7 +653,7 @@ export function installGithub(P) {
       .bg(on ? t.accent : t.input).on_click((_e, cx) => { flip(); cx.notify(); })
       .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(on, el => el.ml(16)));
     const tabs = [["jira", "Jira", image("mods/work/icons/jira.svg").w(14).h(14)],
-      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null]];
+      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null], ["mods", "herdr mods", null]];
     const tabBar = h_flex().px(14).pt(8).flex_none().gap(2).border_b(1).border_color(t.border)
       .children(tabs.map(([k, label, icon]) => {
         const on = this.stTab === k;
@@ -636,6 +686,8 @@ export function installGithub(P) {
         .child(note("A PR links to a ticket when its title or branch names a key from these projects, e.g. ABC-123. A ticket links to every PR in the watched repos' orgs that names it."))
         .child(h_flex().h(30).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.keysInput).flex_1().h_full().text_size(12).text_color(t.foreground)));
+    } else if (this.stTab === "mods") {
+      body = this.renderModsTab(t, heading, note);
     } else if (this.stTab === "agents") {
       const agents = (this.agentList ||= []);
       body = v_flex()
