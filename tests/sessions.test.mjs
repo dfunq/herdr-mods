@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   agentArgv, agentIndex, alreadyContinues, argsRun, holdCommands, mayRerun, programOf, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
   parseEtime, parseSnapshot, parseWindowsCommandLine, restoreArgv, sameCwd, sameProgram, windowsProgramKey,
-  withChildAgents, wrapForShell,
+  agentOfProcess, windowsShell, withChildAgents, wrapForPowerShell, wrapForShell,
 } from "../mods/sessions/logic.js";
 
 const shell = { key: "shell", name: "zsh", shell: true, agent: false };
@@ -392,4 +392,63 @@ test("an agent named like an Object property has no built-in flags", () => {
   assert.deepEqual(by.toString, { agent: "toString", flags: [], defaults: [], state: "off" });
   assert.deepEqual(continueArgs({}, "constructor"), []);
   assert.deepEqual(withContinueEdit({}, "valueOf", { flags: "-c" }).sessions.continue, { valueOf: ["-c"] });
+});
+
+// npm installs: claude.cmd (cmd.exe launcher) starts node.exe with the package's cli.js; pwsh runs claude.ps1 in-process.
+const NPM = "C:\\Users\\me\\AppData\\Roaming\\npm";
+const NODE_CLAUDE = `"C:\\Program Files\\nodejs\\node.exe" "${NPM}\\node_modules\\@anthropic-ai\\claude-code\\cli.js" --model opus`;
+
+test("on Windows, an npm-installed agent is found through node or its .cmd launcher", () => {
+  assert.deepEqual(agentOfProcess({ name: "node.exe", cmd: NODE_CLAUDE }), { key: "claude", argv: ["claude", "--model", "opus"], launcher: false });
+  assert.deepEqual(agentOfProcess({ name: "node.exe", cmd: `node --no-warnings "${NPM}\\node_modules\\@google\\gemini-cli\\dist\\index.js"` }).key, "gemini");
+  assert.deepEqual(agentOfProcess({ name: "node.exe", cmd: `node "${NPM}\\node_modules\\@openai\\codex\\bin\\codex.js" resume` }).argv, ["codex", "resume"]);
+  assert.deepEqual(agentOfProcess({ name: "cmd.exe", cmd: `C:\\Windows\\system32\\cmd.exe /d /s /c ""${NPM}\\claude.cmd" --model opus"` }),
+    { key: "claude", argv: ["claude", "--model", "opus"], launcher: true });
+  assert.equal(agentOfProcess({ name: "node.exe", cmd: "node C:\\w\\server.js" }), null, "any other node script is not an agent");
+  assert.equal(agentOfProcess({ name: "node.exe", cmd: "node" }), null);
+  assert.equal(agentOfProcess({ name: "cmd.exe", cmd: "cmd.exe /c build.cmd" }), null);
+  assert.equal(agentOfProcess({ name: "agent.exe", cmd: "agent.exe" }), null);
+
+  const { processes, ...live } = windowsLive();
+  const shim = [
+    ...processes.filter((p) => p.pid !== 3248),
+    { pid: 3300, ppid: 2704, name: "cmd.exe", cmd: `cmd.exe /d /s /c ""${NPM}\\claude.cmd" --model opus"` },
+    { pid: 3301, ppid: 3300, name: "node.exe", cmd: NODE_CLAUDE + " --verbose" },
+    { pid: 3400, ppid: 2800, name: "node.exe", cmd: NODE_CLAUDE },
+  ];
+  const [viaCmd, viaPs1] = withChildAgents(live.terminals, shim);
+  assert.deepEqual(viaCmd.foreground, { name: "claude", argv: ["claude", "--model", "opus", "--verbose"], pid: 3301, cwd: "C:\\w\\api" }, "the node child wins over its launcher");
+  assert.equal(viaPs1.program.key, "claude");
+  const pane = buildSnapshot({ ...live, terminals: [viaCmd, viaPs1], now: 1 }).spaces[0].tabs[0].panes[0];
+  assert.deepEqual(baseRestoreArgv(pane, {}), ["claude", "--continue", "--model", "opus", "--verbose"]);
+  const launcherOnly = withChildAgents(live.terminals, shim.filter((p) => p.pid !== 3301))[0];
+  assert.deepEqual(launcherOnly.foreground.argv, ["claude", "--model", "opus"], "without the node child, the launcher still counts");
+});
+
+test("on Windows, a restored program starts inside PowerShell so its pane stays when it exits", () => {
+  const ctx = { windows: true, winShell: "pwsh.exe", machine: null };
+  const saved = { agent: true, program: "claude", argv: ["C:\\bin\\claude.exe", "--model", "it's"] };
+  const wrapped = ["pwsh.exe", "-NoLogo", "-NoExit", "-Command", "& 'C:\\bin\\claude.exe' '--continue' '--model' 'it''s'"];
+  assert.deepEqual(restoreArgv(saved, {}, ctx), wrapped);
+  assert.deepEqual(restoreArgv(saved, {}, ctx, true), wrapped, "every call site, split or new tab");
+  assert.deepEqual(restoreArgv(saved, {}, { machine: null }), ["C:\\bin\\claude.exe", "--continue", "--model", "it's"], "not on other systems");
+  assert.deepEqual(wrapForPowerShell(["pwsh.exe", "-NoExit"], "pwsh.exe"), ["pwsh.exe", "-NoExit"], "a bare shell stays a shell");
+  assert.equal(wrapForPowerShell(null, "pwsh.exe"), null);
+  assert.deepEqual(wrapForPowerShell(["vim", "a\u2019b"], null), ["powershell.exe", "-NoLogo", "-NoExit", "-Command", "& 'vim' 'a\u2019\u2019b'"]);
+});
+
+test("the PowerShell to restore in is the one the session used, pwsh first", () => {
+  const { terminals } = windowsLive();
+  assert.equal(windowsShell({ spaces: [] }, terminals), "pwsh.exe");
+  const snap = { spaces: [{ machine: null, tabs: [{ panes: [{ command: "C:\\Windows\\powershell.exe" }, { argv: ["C:\\pw\\pwsh.exe"] }] }] }] };
+  assert.equal(windowsShell(snap, []), "C:\\pw\\pwsh.exe");
+  assert.equal(windowsShell({ spaces: [{ machine: "box", tabs: [{ panes: [{ command: "pwsh" }] }] }] }, []), "powershell.exe", "a remote machine's shell doesn't count");
+  assert.equal(windowsShell(null, null), "powershell.exe");
+});
+
+test("a restore reads Windows' process list once, not once per tab", () => {
+  const src = readFileSync(new URL("../mods/sessions/sessions.js", import.meta.url), "utf8");
+  assert.match(src, /async function liveTerminals\(ctx = null\)[\s\S]*?ctx\.processes \?\?= processList\(\)/);
+  assert.match(src, /async function restoreTabPanes[\s\S]*?await liveTerminals\(ctx\)/);
+  assert.equal((src.match(/Get-CimInstance Win32_Process \|/g) ?? []).length, 1, "one place runs the query");
 });
