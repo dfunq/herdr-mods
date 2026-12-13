@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  agentArgv, alreadyContinues, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
+  agentArgv, agentIndex, alreadyContinues, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
   parseEtime, parseSnapshot, parseWindowsCommandLine, restoreArgv, sameCwd, sameProgram, windowsProgramKey,
   withChildAgents, wrapForShell,
 } from "../mods/sessions/logic.js";
@@ -242,4 +242,20 @@ test("on Windows, a pane herdr knows as Claude only by its report is saved witho
   assert.equal(pane.argv, null);
   assert.equal(pane.command, "claude");
   assert.deepEqual(baseRestoreArgv(pane, {}), ["claude", "--continue"]);
+});
+
+test("continue flags go right after the agent, never after a shell that wraps it", () => {
+  const zsh = ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "claude", "--model", "opus"];
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude", argv: zsh }, {}),
+    ["zsh", "-lic", '"$@"; exec "$0" -i', "zsh", "claude", "--continue", "--model", "opus"]);
+  const pwsh = ["pwsh.exe", "-Command", "C:\\bin\\claude.exe", "--model", "opus"];
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude-code", argv: pwsh }, {}),
+    ["pwsh.exe", "-Command", "C:\\bin\\claude.exe", "--continue", "--model", "opus"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "codex", argv: ["bash", "-lc", "x", "codex"] }, {}),
+    ["bash", "-lc", "x", "codex", "resume", "--last"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude", argv: [...zsh.slice(0, 5), "--continue"] }, {}),
+    [...zsh.slice(0, 5), "--continue"], "already continuing: unchanged");
+  assert.equal(agentIndex(["claude", "-c"], "claude"), 0);
+  assert.equal(agentIndex(zsh, "claude"), 4);
+  assert.equal(agentIndex(["zsh", "-l"], "claude"), -1);
 });
