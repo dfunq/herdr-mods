@@ -13,6 +13,8 @@ What it does, and never more:
 - _home/.herdr-*/ is copied into your home folder, and nothing else there.
 - What it replaces is copied first to ~/.herdr-mods/backups/herdr-mods-<time>/ (not beside the mods: herdr-app runs every
   folder in mods/). It never deletes: a renamed mod or layout leaves the old one behind.
+- A mod's keys.json (the keys it suggests) is merged into herdr-app's keys.json: a key is added only when that key is
+  free and its action has no key yet, never replacing one you use, and never again once added (remove it to keep it off).
 - It writes what it installed to mods/peerlink-version.json (the Spaces list and the Settings window read it).
 plugins/, logs, jsconfig.json and editor types are never copied.
 """
@@ -31,6 +33,8 @@ SKIP = {"tokens.json", "app.json", "jsconfig.json", ".DS_Store", ".git", "__pyca
 # Which layout upgrade steps already ran here. peerlink's installer kept the same record in its own folder: it's read
 # once when this one has none, so a step peerlink already applied isn't applied again.
 RECORD = "layout-upgrades.json"
+# Mod keys this installer added once, as "section/key": one you remove afterwards isn't added back.
+KEYS_RECORD = "keys-added.json"
 PEERLINK_RECORD = os.path.join(".peerlink", "herdr-layout-upgrades.json")
 
 
@@ -76,6 +80,71 @@ def record_path():
         except OSError:
             pass
     return path
+
+
+def merge_keys(src, app, back_up):
+    """Adds each mod's suggested keys (mods/<name>/keys.json) to herdr-app's keys.json where the key is free and the
+    action has no key yet. Returns (added ["section key -> action"], notes)."""
+    mods, path = os.path.join(src, "mods"), os.path.join(app, "keys.json")
+    wanted = []
+    for name in sorted(os.listdir(mods)) if os.path.isdir(mods) else []:
+        f = os.path.join(mods, name, "keys.json")
+        if not os.path.isfile(f):
+            continue
+        try:
+            with open(f) as fh:
+                data = json.load(fh)
+        except (OSError, ValueError) as e:
+            return [], [f"mods/{name}/keys.json isn't readable JSON: {e}"]
+        for section, keys in data.items() if isinstance(data, dict) else []:
+            for key, action in keys.items() if isinstance(keys, dict) else []:
+                if isinstance(action, str):
+                    wanted.append((section, key, action))
+    if not wanted:
+        return [], []
+    if not os.path.isfile(path):
+        return [], ["herdr-app has no keys.json yet (start herdr once): the mods' keys weren't added"]
+    try:
+        with open(path) as fh:
+            raw = fh.read()
+        mine = json.loads(raw)
+        if not isinstance(mine, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as e:
+        return [], [f"couldn't read your keys.json, so the mods' keys weren't added: {e}"]
+    rec_path = os.path.join(state_home(), KEYS_RECORD)
+    try:
+        with open(rec_path) as fh:
+            done = set(json.load(fh))
+    except (OSError, ValueError, TypeError):
+        done = set()
+    added = []
+    for section, key, action in wanted:
+        tag = f"{section}/{key}"
+        sec = mine.get(section)
+        if tag in done or (sec is not None and not isinstance(sec, dict)):
+            continue
+        sec = mine.setdefault(section, {})
+        if key in sec or action in sec.values():
+            continue
+        sec[key] = action
+        done.add(tag)
+        added.append(f"{section} {key} -> {action}")
+    if not added:
+        return [], []
+    back_up(path)
+    tmp = f"{path}.herdr-mods-{os.getpid()}"
+    with open(tmp, "w") as fh:
+        json.dump(mine, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    os.replace(tmp, path)
+    try:
+        os.makedirs(state_home(), exist_ok=True)
+        with open(rec_path, "w") as fh:
+            json.dump(sorted(done), fh, indent=2)
+    except OSError as e:
+        return added, [f"couldn't write {tilde(rec_path)}: {e}"]
+    return added, []
 
 
 def plan_install(src, app):
@@ -148,6 +217,8 @@ def install(src, pull=False, pull_anyway=False):
         os.replace(tmp, dest)
         copied.append(tilde(dest))
     upgrades = herdr_layouts.upgrade_layouts(src, os.path.join(app, "layouts"), record_path(), back_up)
+    keys_added, keys_notes = merge_keys(src, app, back_up)
+    upgrades["notes"].extend(keys_notes)
     version, clone = herdr_layouts.source_version(src), herdr_layouts.clone_state(src)
     stamp = {"version": version, "commit": herdr_layouts.head_commit(src), "source": tilde(src)}
     if version and (copied or upgrades["ran"] or not herdr_layouts.same(before, stamp)
@@ -159,7 +230,7 @@ def install(src, pull=False, pull_anyway=False):
             upgrades["notes"].append(f"couldn't write {herdr_layouts.STAMP}: {e}")
     return 0, {"ok": True, "mods": names, "copied": copied, "unchanged": len(plan) - len(copied),
                "backup": tilde(backup) if kept else "", "layouts_kept": layouts_kept, "home_skipped": home_skipped,
-               "layout_upgrades": upgrades["ran"], "layout_notes": upgrades["notes"], "version": version,
+               "layout_upgrades": upgrades["ran"], "layout_notes": upgrades["notes"], "keys_added": keys_added, "version": version,
                "clone": clone, "behind": bool(clone and clone["head"] != clone["origin"]), "pull": update,
                "before": before, "installed": herdr_layouts.read_stamp(app), "loaded": herdr_layouts.read_loaded(app)}
 
@@ -197,6 +268,8 @@ def summary(code, r):
     lines.append(f"Installed herdr mods {r.get('version') or '(no VERSION)'}: {n} file{'s' if n != 1 else ''} copied, {r['unchanged']} already current.")
     for u in r["layout_upgrades"]:
         lines.append(f"Layout upgrade: {u}")
+    for k in r.get("keys_added") or []:
+        lines.append(f"Key added: {k}")
     for note in r["layout_notes"]:
         lines.append(f"Note: {note}")
     if r["backup"]:

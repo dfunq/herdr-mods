@@ -241,7 +241,7 @@ export function installGithub(P) {
     openOverlay({ mod: "work", props: { pr: { repo, number } }, kind: "dialog", width: 1000, height: 760 });
   };
   P.openGhSettings = function (tab) {
-    openOverlay({ mod: "work", props: { ghSettings: true, tab: typeof tab === "string" ? tab : "" }, kind: "dialog", width: 480, height: 640 });
+    openOverlay({ mod: "work", props: { ghSettings: true, tab: typeof tab === "string" ? tab : "" }, kind: "dialog", width: 560, height: 640 });
   };
   P.sendPR = function (pr) {
     this.openSendItem({ key: `${pr.repository.nameWithOwner.split("/")[1]}#${pr.number}`, summary: pr.title, icon: GH_ICON, tint: true, line: prLine(pr) });
@@ -816,7 +816,7 @@ export function installGithub(P) {
     const tabBar = h_flex().px(14).pt(8).flex_none().gap(2).border_b(1).border_color(t.border)
       .children(tabs.map(([k, label, icon]) => {
         const on = this.stTab === k;
-        return h_flex().id(`st-${k}`).px(10).pb(7).gap(6).items_center().border_b(2).border_color(on ? t.accent : "#00000000")
+        return h_flex().id(`st-${k}`).px(8).pb(7).gap(6).items_center().border_b(2).border_color(on ? t.accent : "#00000000")
           .on_click((_e, cx) => { this.stTab = k; cx.notify(); })
           .when(!!icon, el => el.child(icon))
           .child(div().text_size(12.5).font_semibold().text_color(on ? t.foreground : t.muted).child(label));

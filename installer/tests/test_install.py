@@ -173,6 +173,46 @@ class Record(ModsFolder):
         self.assertEqual(out["layout_upgrades"], [])
 
 
+class Keys(ModsFolder):
+    """A mod's suggested keys go into herdr-app's keys.json only where they're free, and only once."""
+    def setUp(self):
+        super().setUp()
+        write(os.path.join(self.src, "mods", "jira", "keys.json"),
+              json.dumps({"global": {"ctrl-shift-s": "s.save", "ctrl-shift-r": "s.restore", "ctrl-shift-x": "v.cancel"}}))
+        self.keys = os.path.join(self.app, "keys.json")
+        write(self.keys, json.dumps({"global": {"cmd-q": "app.quit", "ctrl-shift-r": "mine", "f9": "v.cancel"}}))
+
+    def test_adds_free_keys_never_replaces_and_skips_an_action_you_bound(self):
+        code, out = install.install(self.src)
+        self.assertEqual(code, 0)
+        g = json.loads(read(self.keys))["global"]
+        self.assertEqual(g["ctrl-shift-s"], "s.save")
+        self.assertEqual(g["ctrl-shift-r"], "mine")
+        self.assertNotIn("ctrl-shift-x", g)
+        self.assertEqual(g["cmd-q"], "app.quit")
+        self.assertEqual(out["keys_added"], ["global ctrl-shift-s -> s.save"])
+        self.assertTrue(out["backup"])
+
+    def test_a_key_you_remove_is_not_added_back(self):
+        install.install(self.src)
+        write(self.keys, json.dumps({"global": {"cmd-q": "app.quit"}}))
+        code, out = install.install(self.src)
+        g = json.loads(read(self.keys))["global"]
+        self.assertNotIn("ctrl-shift-s", g)
+        self.assertEqual(g["ctrl-shift-r"], "s.restore")
+        self.assertEqual(g["ctrl-shift-x"], "v.cancel")
+
+    def test_no_keys_file_or_a_broken_one_is_left_alone(self):
+        os.remove(self.keys)
+        code, out = install.install(self.src)
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(self.keys))
+        self.assertTrue(any("keys.json" in n for n in out["layout_notes"]))
+        write(self.keys, "{ not json")
+        code, out = install.install(self.src)
+        self.assertEqual(read(self.keys), "{ not json")
+
+
 class Cli(ModsFolder):
     def test_json_and_plain_output(self):
         import contextlib

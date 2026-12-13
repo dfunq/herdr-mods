@@ -87,7 +87,7 @@ export default class Voice extends View {
   // The Voice settings: the work settings' Voice tab, or peerlink's web UI for its own voice.
   openSettings() {
     if (this.source === PEERLINK) peerlinkRun(["web"], 60000);
-    else openOverlay({ mod: "work", props: { ghSettings: true, tab: "voice" }, kind: "dialog", width: 480, height: 640 });
+    else openOverlay({ mod: "work", props: { ghSettings: true, tab: "voice" }, kind: "dialog", width: 560, height: 640 });
   }
 
   click() {
