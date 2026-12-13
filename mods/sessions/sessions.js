@@ -20,7 +20,7 @@ import {
 } from "herdr";
 import {
   buildSnapshot, countPrograms, findSpace, findTab, parseEtime, parseSnapshot, POSIX_SHELL,
-  holdCommands, restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, withChildAgents,
+  continueRows, holdCommands, restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, withChildAgents, withContinueEdit,
 } from "./logic.js";
 
 let busy = null;   // "save" | "restore" while an operation runs
@@ -53,26 +53,56 @@ export async function autoRestoreEnabled() {
   }
 }
 
-export async function setAutoRestore(on) {
+// Changes settings.json with change(data) -> next data, retrying when the Settings screen wrote it meanwhile.
+async function updateSettings(change) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const { raw, data } = await readSettings();
-      const next = JSON.parse(JSON.stringify(data));
-      next.sessions = { ...(next.sessions ?? {}), auto_restore: Boolean(on) };
+      const next = change(JSON.parse(JSON.stringify(data)));
       await writeTextFile(settingsFile(), JSON.stringify(next, null, 2) + "\n", raw);
-      setShared("sessions.auto_restore", Boolean(on));
-      notify({
-        title: on ? "Auto-restore on" : "Auto-restore off",
-        body: on ? "Saved sessions will come back when Herdr starts." : "Saved sessions stay until you restore them yourself.",
-        level: "info",
-      });
-      return true;
+      return next;
     } catch {
       // The Settings screen may have written settings.json meanwhile: read again.
     }
   }
-  notify({ title: "Couldn't change auto-restore", body: "settings.json could not be written.", level: "error" });
-  return false;
+  return null;
+}
+
+export async function setAutoRestore(on) {
+  const next = await updateSettings((data) => ({ ...data, sessions: { ...(data.sessions ?? {}), auto_restore: Boolean(on) } }));
+  if (!next) {
+    notify({ title: "Couldn't change auto-restore", body: "settings.json could not be written.", level: "error" });
+    return false;
+  }
+  setShared("sessions.auto_restore", Boolean(on));
+  notify({
+    title: on ? "Auto-restore on" : "Auto-restore off",
+    body: on ? "Saved sessions will come back when Herdr starts." : "Saved sessions stay until you restore them yourself.",
+    level: "info",
+  });
+  return true;
+}
+
+// The agents and their continue flags, for Work settings › Sessions (shared sessions.continue_rows).
+export async function publishContinue(data) {
+  if (data === undefined) {
+    try { data = (await readSettings()).data; } catch { data = {}; }
+  }
+  setShared("sessions.continue_rows", continueRows(data));
+}
+
+// One edit from Work settings › Sessions, sent as shared sessions.continue_edit
+// ({agent, flags} | {agent, off: true} | {agent, reset: true}) and then the `continue` command.
+export async function editContinue(edit) {
+  if (!edit || typeof edit.agent !== "string" || !edit.agent) return false;
+  const next = await updateSettings((data) => withContinueEdit(data, edit.agent, edit));
+  if (!next) {
+    notify({ title: "Couldn't change continue flags", body: "settings.json could not be written.", level: "error" });
+    await publishContinue();
+    return false;
+  }
+  await publishContinue(next);
+  return true;
 }
 
 // herdr's terminals, and on Windows the agents running in their shells (herdr reports only the shell there).

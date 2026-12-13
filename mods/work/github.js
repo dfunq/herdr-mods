@@ -571,7 +571,7 @@ export function installGithub(P) {
 
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
   P.ghSettingsInit = function (cx, tab) {
-    this.stTab = ["jira", "github", "linking", "agents", "voice", "mods"].includes(tab) ? tab : "jira";
+    this.stTab = ["jira", "github", "linking", "agents", "voice", "sessions", "mods"].includes(tab) ? tab : "jira";
     this.vDelay = InputState.new({ placeholder: "2" });
     this.vPause = InputState.new({ placeholder: "1.2" });
     this.modsRun = null; this.modsCheck = null;
@@ -587,6 +587,8 @@ export function installGithub(P) {
     this.maxInput.set_value(String(jiraMax()));
     this.addInput = InputState.new({ placeholder: "owner/repo" });
     this.addInput.on("submit", (_e, cx) => this.addRepo(cx));
+    this.ssInputs = new Map();
+    this.ssInputsInit();
     if (checking()) return;
     this.loadModsStamp(cx);
     this.voiceLoad(cx, true);
@@ -770,7 +772,57 @@ export function installGithub(P) {
         .child(div().id("tg-sessions-auto").w(36).h(20).flex_none().rounded(10).p(2).bg(auto ? t.accent : t.input)
           .on_click(() => run(auto ? "sessions.auto-off" : "sessions.auto-on"))
           .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(Boolean(auto), el => el.ml(16)))))
-      .child(note("Applies now, not on Save below. Kept in herdr's settings.json as sessions.auto_restore; sessions.continue there changes an agent's continue flag (false starts it fresh)."));
+      .child(note("Applies now, not on Save below. Kept in herdr's settings.json as sessions.auto_restore."))
+      .child(this.renderContinueFlags(t, heading, note));
+  };
+  // Each agent's continue flags: the sessions mod owns settings.json's sessions.continue and
+  // publishes the rows (shared sessions.continue_rows); an edit goes as sessions.continue_edit.
+  // One field per agent, made when the dialog opens (state can't be made while rendering).
+  P.ssInputsInit = function () {
+    const rows = shared("sessions.continue_rows");
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const input = InputState.new({ placeholder: row.defaults.join(" ") || "flags" });
+      input.set_value(row.flags.join(" "));
+      input.on("change", (_e, cx) => cx.notify());
+      input.on("submit", () => this.ssEdit({ agent: row.agent, flags: input.value() }));
+      this.ssInputs.set(row.agent, { input, defaults: row.defaults });
+    }
+  };
+  // Sends one edit to the sessions mod, and shows in the field what it will save.
+  P.ssEdit = function (edit) {
+    const entry = this.ssInputs.get(edit.agent);
+    if (entry && edit.reset) entry.input.set_value(entry.defaults.join(" "));
+    else if (entry && typeof edit.flags === "string") entry.input.set_value(edit.flags.trim().split(/\s+/).filter(Boolean).join(" "));
+    setShared("sessions.continue_edit", edit);
+    run("sessions.continue");
+  };
+  P.renderContinueFlags = function (t, heading, note) {
+    const rows = shared("sessions.continue_rows");
+    const body = v_flex().pt(6).child(heading("CONTINUE FLAGS"));
+    if (!Array.isArray(rows)) {
+      return body.child(note("Upgrade & re-install herdr mods (herdr mods tab) to edit each agent's continue flags here."));
+    }
+    const link = (id, label, fn) => div().id(id).text_size(11.5).text_color(t.accent).cursor_pointer().on_click(fn).child(label);
+    return body
+      .child(note("What Restore adds after each agent's name to pick up its last session. Edit and press Enter or Apply; Off starts the agent fresh. Applies now, from the next Restore."))
+      .children(rows.map(row => {
+        const input = this.ssInputs.get(row.agent)?.input, off = row.state === "off";
+        if (!input) return h_flex().id(`ss-c-${row.agent}`).px(4).py(4).text_size(12).text_color(t.dim).child(`${row.agent}: ${row.flags.join(" ") || "off"} (reopen settings to edit)`);
+        const changed = !off && input.value().trim().split(/\s+/).filter(Boolean).join(" ") !== row.flags.join(" ");
+        return h_flex().id(`ss-c-${row.agent}`).px(4).py(4).gap(8).items_center()
+          .child(div().w(110).flex_none().truncate().text_size(12).child(row.agent))
+          .child(h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
+            .when(off, el => el.opacity(0.5))
+            .child(Input.new(input).flex_1().h_full().text_size(12).text_color(t.foreground)))
+          .child(h_flex().w(96).flex_none().gap(10).justify_end()
+            .when(changed, el => el.child(link(`ss-c-apply-${row.agent}`, "Apply", () => this.ssEdit({ agent: row.agent, flags: input.value() }))))
+            .when(!changed && row.state === "custom", el => el.child(link(`ss-c-reset-${row.agent}`, "Reset", () => this.ssEdit({ agent: row.agent, reset: true }))))
+            .child(div().id(`tg-ss-c-${row.agent}`).w(30).h(16).flex_none().rounded(8).p(2).bg(off ? t.input : t.accent)
+              .tooltip(off ? "Off: starts fresh. Click to use the default flags" : "On: continues the last session. Click to start fresh")
+              .on_click(() => this.ssEdit(off ? { agent: row.agent, reset: true } : { agent: row.agent, off: true }))
+              .child(div().w(12).h(12).rounded(6).bg("#ffffff").when(!off, el => el.ml(14)))));
+      }))
+      .child(note("Kept in herdr's settings.json as sessions.continue. Reset brings back the built-in flags."));
   };
   P.renderModsTab = function (t, heading, note) {
     const st = this.modsStamp, loaded = shared("herdr-mods.loaded");

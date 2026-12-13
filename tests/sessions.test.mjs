@@ -308,3 +308,63 @@ test("interpreters, clients and runners come back only bare; a shell only with f
     assert.equal(ok(argv), true, argv.join(" "));
   }
 });
+
+// ---- continue flags edited in Work settings › Sessions ----
+import { CONTINUE, continueArgs, continueRows, parseFlags, withContinueEdit } from "../mods/sessions/logic.js";
+
+test("parseFlags splits on any spaces", () => {
+  assert.deepEqual(parseFlags("  resume   --last "), ["resume", "--last"]);
+  assert.deepEqual(parseFlags(""), []);
+  assert.deepEqual(parseFlags(undefined), []);
+});
+
+test("continueRows lists the built-in agents, then the person's own, with their state", () => {
+  const settings = { sessions: { continue: { claude: ["--resume"], codex: false, myagent: ["-c"] } } };
+  const rows = continueRows(settings);
+  assert.deepEqual(rows.map((r) => r.agent), [...Object.keys(CONTINUE), "myagent"]);
+  const by = Object.fromEntries(rows.map((r) => [r.agent, r]));
+  assert.deepEqual(by.claude, { agent: "claude", flags: ["--resume"], defaults: ["--continue"], state: "custom" });
+  assert.deepEqual(by.codex, { agent: "codex", flags: [], defaults: ["resume", "--last"], state: "off" });
+  assert.deepEqual(by.gemini, { agent: "gemini", flags: ["--resume"], defaults: ["--resume"], state: "default" });
+  assert.deepEqual(by.myagent, { agent: "myagent", flags: ["-c"], defaults: [], state: "custom" });
+  assert.equal(continueRows({}).every((r) => r.state === "default"), true);
+});
+
+test("an edit round-trips through settings.json and is what the next Restore uses", () => {
+  const before = { theme: "dark", sessions: { auto_restore: true } };
+  const edited = JSON.parse(JSON.stringify(withContinueEdit(before, "claude", { flags: "--resume  --fork-session" })));
+  assert.deepEqual(edited, { theme: "dark", sessions: { auto_restore: true, continue: { claude: ["--resume", "--fork-session"] } } });
+  assert.deepEqual(continueArgs(edited, "claude"), ["--resume", "--fork-session"]);
+  assert.deepEqual(before, { theme: "dark", sessions: { auto_restore: true } }, "the input is not changed");
+});
+
+test("off starts the agent fresh; empty flags mean off", () => {
+  const off = withContinueEdit({}, "codex", { off: true });
+  assert.deepEqual(off.sessions.continue, { codex: false });
+  assert.deepEqual(continueArgs(off, "codex"), []);
+  assert.deepEqual(withContinueEdit({}, "codex", { flags: "   " }).sessions.continue, { codex: false });
+});
+
+test("reset removes the override, and the continue key once nothing is left in it", () => {
+  const settings = { sessions: { auto_restore: false, continue: { claude: ["--resume"], codex: false } } };
+  const one = withContinueEdit(settings, "claude", { reset: true });
+  assert.deepEqual(one.sessions, { auto_restore: false, continue: { codex: false } });
+  assert.deepEqual(continueArgs(one, "claude"), ["--continue"]);
+  const none = withContinueEdit(one, "codex", { reset: true });
+  assert.deepEqual(none.sessions, { auto_restore: false });
+  assert.deepEqual(continueArgs(none, "codex"), ["resume", "--last"]);
+});
+
+test("typing the built-in flags back is a reset, not an override", () => {
+  const settings = { sessions: { continue: { codex: ["resume"] } } };
+  assert.deepEqual(withContinueEdit(settings, "codex", { flags: "resume --last" }).sessions, {});
+});
+
+test("an agent named like an Object property has no built-in flags", () => {
+  const settings = { sessions: { continue: { constructor: ["-c"], toString: false } } };
+  const by = Object.fromEntries(continueRows(settings).map((r) => [r.agent, r]));
+  assert.deepEqual(by.constructor, { agent: "constructor", flags: ["-c"], defaults: [], state: "custom" });
+  assert.deepEqual(by.toString, { agent: "toString", flags: [], defaults: [], state: "off" });
+  assert.deepEqual(continueArgs({}, "constructor"), []);
+  assert.deepEqual(withContinueEdit({}, "valueOf", { flags: "-c" }).sessions.continue, { valueOf: ["-c"] });
+});
