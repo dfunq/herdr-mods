@@ -65,3 +65,30 @@ export function sameMods(a, b) {
 
 // A version with its short commit, e.g. "0.11.0 (abc1234)".
 export const named = x => (x ? x.version + (x.commit ? ` (${x.commit.slice(0, 7)})` : "") : "unknown");
+
+// Check for updates: the clone's installer fetches and compares, installing nothing.
+export function checkCommand(clone, windows) {
+  const sep = windows ? "\\" : "/";
+  return { cmd: windows ? "python" : "python3", args: [`${clone}${sep}installer${sep}install.py`, "--check", "--json"] };
+}
+
+// The check's answer in plain lines: {ok, newer, lines}. r is the parsed JSON, or null; run is exec's result.
+export function checkLines(r, run) {
+  if (!r) {
+    const why = String(run?.stderr || run?.error || "").trim().split(/\r?\n/).pop() || `the check stopped with code ${run?.code}`;
+    return { ok: false, newer: false, lines: [`Couldn't check for updates: ${why}`] };
+  }
+  if (!r.ok) return { ok: false, newer: false, lines: [`Couldn't check for updates: ${r.why || r.error || "no reason given"}.`] };
+  const installed = r.installed?.version || "";
+  if (r.behind > 0) {
+    const what = r.latest && r.latest !== r.current ? r.latest : `${plural(r.behind, "new commit")}`;
+    return { ok: true, newer: true, lines: [`A newer version is out: ${what}${r.latest && r.latest !== r.current ? ` (${plural(r.behind, "commit")})` : ""}.`,
+      "Upgrade & re-install herdr mods gets it."] };
+  }
+  if (installed && r.current && installed !== r.current) {
+    return { ok: true, newer: true, lines: [`Your clone has ${r.current}, but ${installed} is installed.`, "Upgrade & re-install herdr mods installs it."] };
+  }
+  const lines = [`Up to date: ${r.current || installed || "this version"} is the newest.`];
+  if (r.ahead > 0) lines.push(`Your clone also has ${plural(r.ahead, "commit")} of its own.`);
+  return { ok: true, newer: false, lines };
+}

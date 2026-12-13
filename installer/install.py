@@ -4,6 +4,7 @@
     python3 installer/install.py            install what's in the clone
     python3 installer/install.py --pull     first bring the clone up to date when that's safe (Upgrade & re-install)
     python3 installer/install.py --json     print the result as JSON (the Settings window reads it)
+    python3 installer/install.py --check    only say whether the clone's remote has a newer version (installs nothing)
 
 What it does, and never more:
 - mods/<name>/ is copied into the herdr app's mods folder (HERDR_APP_HOME, else ~/.config/herdr-app/mods).
@@ -163,6 +164,25 @@ def install(src, pull=False, pull_anyway=False):
                "before": before, "installed": herdr_layouts.read_stamp(app), "loaded": herdr_layouts.read_loaded(app)}
 
 
+def check(src):
+    """Whether a newer version is out, installing nothing. Returns (exit code, result dict)."""
+    src = os.path.abspath(os.path.expanduser(src))
+    if not os.path.isdir(src):
+        return 2, {"ok": False, "error": f"{src} isn't a folder"}
+    r = herdr_pull.check(src)
+    r["installed"] = herdr_layouts.read_stamp(app_home())
+    r["ok"] = not r["why"]
+    return 0, r
+
+
+def check_summary(r):
+    if not r.get("ok"):
+        return f"Couldn't check for updates: {r.get('why') or r.get('error')}."
+    if r["behind"]:
+        return f"A newer version is out: {r['latest'] or 'new commits'} ({r['behind']} commit{'s' if r['behind'] != 1 else ''}; you have {r['current']}). Run with --pull to upgrade."
+    return f"Up to date: {r['current']} is the newest on {r['upstream']}."
+
+
 def summary(code, r):
     """The result in a few plain lines, for a terminal."""
     if not r.get("ok"):
@@ -196,7 +216,12 @@ def main(argv=None):
     ap.add_argument("--pull", action="store_true", help="first bring the clone up to date when that's safe")
     ap.add_argument("--pull-anyway", action="store_true", help="also pull a clean clone on another branch that is simply behind")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
+    ap.add_argument("--check", action="store_true", help="only say whether a newer version is out; installs nothing")
     a = ap.parse_args(argv)
+    if a.check:
+        code, r = check(a.source)
+        print(json.dumps(r) if a.json else check_summary(r))
+        return code
     code, r = install(a.source, pull=a.pull or a.pull_anyway, pull_anyway=a.pull_anyway)
     print(json.dumps(r) if a.json else summary(code, r))
     return code

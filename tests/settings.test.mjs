@@ -63,3 +63,26 @@ test("versions: same version and commit, and a short name", () => {
   assert.equal(named({ version: "0.11.0", commit: "abcdef1234" }), "0.11.0 (abcdef1)");
   assert.equal(named(null), "unknown");
 });
+
+import { checkCommand, checkLines } from "../mods/work/settings.js";
+
+test("Check for updates runs the clone's installer in check mode", () => {
+  assert.deepEqual(checkCommand("/c/herdr-mods", false), { cmd: "python3", args: ["/c/herdr-mods/installer/install.py", "--check", "--json"] });
+  assert.deepEqual(checkCommand("C:\\c\\m", true).args, ["C:\\c\\m\\installer\\install.py", "--check", "--json"]);
+});
+
+test("the check: newer, up to date, or a clone ahead of what's installed", () => {
+  assert.deepEqual(checkLines({ ok: true, behind: 3, ahead: 0, current: "0.11.0", latest: "0.12.0", installed: { version: "0.11.0" } }),
+    { ok: true, newer: true, lines: ["A newer version is out: 0.12.0 (3 commits).", "Upgrade & re-install herdr mods gets it."] });
+  assert.deepEqual(checkLines({ ok: true, behind: 2, ahead: 0, current: "0.11.0", latest: "0.11.0" }).lines[0], "A newer version is out: 2 new commits.");
+  assert.deepEqual(checkLines({ ok: true, behind: 0, ahead: 0, current: "0.11.0", latest: "0.11.0", installed: { version: "0.11.0" } }),
+    { ok: true, newer: false, lines: ["Up to date: 0.11.0 is the newest."] });
+  assert.equal(checkLines({ ok: true, behind: 0, ahead: 0, current: "0.12.0", installed: { version: "0.11.0" } }).newer, true);
+  assert.deepEqual(checkLines({ ok: true, behind: 0, ahead: 2, current: "0.11.0", installed: { version: "0.11.0" } }).lines,
+    ["Up to date: 0.11.0 is the newest.", "Your clone also has 2 commits of its own."]);
+});
+
+test("the check couldn't tell: it says why", () => {
+  assert.deepEqual(checkLines({ ok: false, why: "couldn't reach origin (no answer)" }).lines, ["Couldn't check for updates: couldn't reach origin (no answer)."]);
+  assert.deepEqual(checkLines(null, { code: -1, error: "spawn python3 ENOENT" }).lines, ["Couldn't check for updates: spawn python3 ENOENT"]);
+});

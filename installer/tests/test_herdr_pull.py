@@ -67,6 +67,38 @@ class UpdateModsFolder(unittest.TestCase):
         self.assertEqual(out["from"], before)
         self.assertEqual(read(os.path.join(self.src, "mods", "work", "main.js")), "work 2")
 
+    def test_check_sees_a_newer_version_and_changes_nothing(self):
+        before = git(self.src, "rev-parse", "HEAD")
+        out = herdr_pull.check(self.src)
+        self.assertEqual((out["fetched"], out["behind"], out["current"], out["latest"], out["why"]), (True, 0, "0.9.5", "0.9.5", ""))
+        self.publish()
+        out = herdr_pull.check(self.src)
+        self.assertEqual((out["behind"], out["ahead"], out["current"], out["latest"]), (1, 0, "0.9.5", "0.10.0"))
+        self.assertEqual(git(self.src, "rev-parse", "HEAD"), before)
+        self.assertEqual(read(os.path.join(self.src, "mods", "work", "main.js")), "work 1")
+
+    def test_check_says_why_when_it_cannot_tell(self):
+        self.assertIn("isn't a git checkout", herdr_pull.check(tempfile.mkdtemp(prefix="herdr-plain-"))["why"])
+        git(self.src, "checkout", "-q", "--detach")
+        self.assertIn("doesn't follow", herdr_pull.check(self.src)["why"])
+        git(self.src, "checkout", "-q", "main")
+        git(self.src, "remote", "set-url", "origin", os.path.join(os.path.dirname(self.src), "gone.git"))
+        out = herdr_pull.check(self.src)
+        self.assertEqual(out["fetched"], False)
+        self.assertIn("couldn't reach origin", out["why"])
+
+    def test_install_check_reports_and_installs_nothing(self):
+        app, home = (tempfile.mkdtemp(prefix=f"herdr-{x}-") for x in ("app", "home"))
+        os.makedirs(os.path.join(app, "mods"))
+        p = unittest.mock.patch.dict(os.environ, {"HERDR_APP_HOME": app, "HOME": home, "USERPROFILE": home})
+        p.start()
+        self.addCleanup(p.stop)
+        self.publish()
+        code, out = install.check(self.src)
+        self.assertEqual((code, out["ok"], out["behind"], out["latest"]), (0, True, 1, "0.10.0"))
+        self.assertEqual(os.listdir(os.path.join(app, "mods")), [])
+        self.assertIn("A newer version is out: 0.10.0", install.check_summary(out))
+
     def test_the_checkout_config_runs_nothing(self):
         """A hostile mods folder's own config (a post-merge hook, an fsmonitor) never runs during the update."""
         marker = os.path.join(tempfile.mkdtemp(prefix="herdr-pull-hook-"), "ran")
