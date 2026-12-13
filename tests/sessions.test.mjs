@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   alreadyContinues, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
-  parseEtime, parseSnapshot, restoreArgv, sameCwd, sameProgram, wrapForShell,
+  parseEtime, parseSnapshot, parseWindowsCommandLine, restoreArgv, sameCwd, sameProgram, windowsProgramKey,
+  withChildAgents, wrapForShell,
 } from "../mods/sessions/logic.js";
 
 const shell = { key: "shell", name: "zsh", shell: true, agent: false };
@@ -145,4 +146,66 @@ test("every adapted file keeps the upstream copyright header", () => {
     assert.match(head, /Apache License, Version 2.0/, f);
   }
   assert.match(readFileSync(new URL("../mods/sessions/NOTICE", import.meta.url), "utf8"), /Copyright 2026 the herdr-sessions authors/);
+});
+
+test("a Windows command line splits like the C runtime does", () => {
+  assert.deepEqual(parseWindowsCommandLine('"C:\\Users\\me\\.local\\bin\\claude.exe" --model opus\n  --permission-mode bypassPermissions'),
+    ["C:\\Users\\me\\.local\\bin\\claude.exe", "--model", "opus", "--permission-mode", "bypassPermissions"]);
+  assert.deepEqual(parseWindowsCommandLine('a "b c" d\\\\"e f" g\\"h \\x'), ["a", "b c", "d\\e f", 'g"h', "\\x"]);
+  assert.deepEqual(parseWindowsCommandLine(""), []);
+  assert.equal(windowsProgramKey("C:\\x\\Claude.EXE"), "claude");
+  assert.equal(windowsProgramKey("codex.cmd"), "codex");
+});
+
+// What herdr on Windows reports for a PowerShell terminal running Claude: the shell, a pid, no foreground.
+const winShell = { key: "shell", name: "pwsh.exe", shell: true, agent: false };
+function windowsLive() {
+  const spaces = [{ id: "s1", index: 0, name: "org", named: true, folder: "C:\\w", machine: null, tabs: [{ id: "t1", index: 0, name: "CEO", named: true }] }];
+  const panes = [
+    { pane: "p1", tab: "t1", terminal: "a1", cwd: "C:\\w\\api", program: winShell },
+    { pane: "p2", tab: "t1", terminal: "a2", cwd: "C:\\w", program: winShell },
+  ];
+  const terminals = [
+    { address: "a1", created_ms: 1, pid: 2704, cwd: "C:\\w\\api", program: winShell },
+    { address: "a2", created_ms: 2, pid: 2800, cwd: "C:\\w", program: winShell },
+  ];
+  const processes = [
+    { pid: 2704, ppid: 100, name: "pwsh.exe", cmd: "pwsh.exe -NoExit" },
+    { pid: 3248, ppid: 2704, name: "claude.exe", cmd: '"C:\\Users\\me\\.local\\bin\\claude.exe" --model opus' },
+    { pid: 2800, ppid: 100, name: "pwsh.exe", cmd: "pwsh.exe -NoExit" },
+    { pid: 2900, ppid: 2800, name: "conhost.exe", cmd: "conhost.exe" },
+  ];
+  return { spaces, panes, terminals, processes };
+}
+
+test("on Windows, an agent running in a shell is saved as that agent and comes back continuing", () => {
+  const { processes, ...live } = windowsLive();
+  const before = buildSnapshot({ ...live, now: 1 });
+  assert.deepEqual(before.spaces[0].tabs[0].panes.map(p => [p.agent, p.argv]), [[false, null], [false, null]], "herdr alone sees two shells");
+  const snap = buildSnapshot({ ...live, terminals: withChildAgents(live.terminals, processes), now: 1 });
+  const [claudePane, shellPane] = snap.spaces[0].tabs[0].panes;
+  assert.equal(claudePane.agent, true);
+  assert.equal(claudePane.program, "claude");
+  assert.equal(claudePane.cwd, "C:\\w\\api");
+  assert.deepEqual(claudePane.argv, ["C:\\Users\\me\\.local\\bin\\claude.exe", "--model", "opus"]);
+  assert.deepEqual(baseRestoreArgv(claudePane, {}), ["C:\\Users\\me\\.local\\bin\\claude.exe", "--continue", "--model", "opus"]);
+  assert.equal(shellPane.agent, false, "a shell with only conhost under it stays a shell");
+  assert.equal(shellPane.argv, null);
+});
+
+test("on Windows, a restored agent already running matches, so restoring twice adds nothing", () => {
+  const { processes, ...live } = windowsLive();
+  const enriched = withChildAgents(live.terminals, processes);
+  const saved = buildSnapshot({ ...live, terminals: enriched, now: 1 }).spaces[0].tabs[0].panes[0];
+  assert.equal(sameProgram(saved, live.panes[0], enriched[0]), true);
+  assert.equal(sameProgram(saved, live.panes[0], live.terminals[0]), false, "without the process list it looks missing");
+});
+
+test("withChildAgents leaves terminals alone without a process list, a pid, or when herdr already saw the program", () => {
+  const { terminals } = live();
+  assert.equal(withChildAgents(terminals, []), terminals);
+  const { processes, terminals: win } = windowsLive();
+  assert.deepEqual(withChildAgents(terminals, processes), terminals);
+  const noPid = win.map(({ pid, ...t }) => t);
+  assert.deepEqual(withChildAgents(noPid, processes), noPid);
 });

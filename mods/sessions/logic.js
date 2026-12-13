@@ -3,7 +3,8 @@
 // Modified for herdr-mods: the parts of sessions.js that don't touch the app, moved here so they run
 // under `node` (tests/sessions.test.mjs). The live lists (spaces, panes, terminals) come in as
 // arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
-// Added: parseEtime (was inline in appAge) and countPrograms.
+// Added: parseEtime (was inline in appAge) and countPrograms; parseWindowsCommandLine and withChildAgents, so an
+// agent in a Windows terminal (where herdr reports only the shell) is saved and matched.
 
 export const SNAPSHOT_VERSION = 1;
 
@@ -318,4 +319,70 @@ export function parseEtime(text) {
   if (!match) return null;
   const [, days, hours, minutes, seconds] = match.map((x) => Number(x) || 0);
   return ((days * 24 + hours) * 60 + minutes) * 60 + seconds;
+}
+
+// A Windows command line as argv, the way programs built with the C runtime split it: spaces separate,
+// double quotes group, 2n backslashes before a quote are n backslashes, 2n+1 are n and a literal quote.
+export function parseWindowsCommandLine(text) {
+  const out = [];
+  const s = String(text ?? "");
+  let i = 0;
+  while (i < s.length) {
+    while (s[i] === " " || s[i] === "\t" || s[i] === "\n" || s[i] === "\r") i++;
+    if (i >= s.length) break;
+    let arg = "", quoted = false;
+    for (; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\\") {
+        let n = 0;
+        while (s[i] === "\\") { n++; i++; }
+        if (s[i] === '"') { arg += "\\".repeat(n >> 1); if (n % 2) { arg += '"'; continue; } i--; continue; }
+        arg += "\\".repeat(n); i--; continue;
+      }
+      if (c === '"') { if (quoted && s[i + 1] === '"') { arg += '"'; i++; } else quoted = !quoted; continue; }
+      if (!quoted && (c === " " || c === "\t" || c === "\n" || c === "\r")) break;
+      arg += c;
+    }
+    out.push(arg);
+  }
+  return out;
+}
+
+// "C:\\x\\claude.exe" -> "claude": a Windows program's name as the agent keys spell it.
+export function windowsProgramKey(name) {
+  return String(name ?? "").split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, "").toLowerCase();
+}
+
+// herdr on Windows reports a terminal's shell, never the program running in it. Given Windows' process list
+// ([{pid, ppid, name, cmd}]), a terminal with no foreground gets the first agent among its shell's
+// descendants (3 levels: a shell, a launcher, the agent) as its foreground and program. Other terminals
+// are returned unchanged, and so are all of them when processes is empty.
+export function withChildAgents(terminals, processes) {
+  if (!Array.isArray(processes) || !processes.length) return terminals;
+  const children = new Map();
+  for (const p of processes) {
+    if (!children.has(p.ppid)) children.set(p.ppid, []);
+    children.get(p.ppid).push(p);
+  }
+  const findAgent = (pid, depth) => {
+    if (depth > 3) return null;
+    for (const child of children.get(pid) ?? []) {
+      if (AGENT_KEYS.has(windowsProgramKey(child.name)) && child.name !== "agent") return child;
+      const deeper = findAgent(child.pid, depth + 1);
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+  return terminals.map((t) => {
+    if (t?.foreground?.argv?.length || !t?.pid) return t;
+    const agent = findAgent(t.pid, 1);
+    if (!agent) return t;
+    const key = windowsProgramKey(agent.name);
+    const argv = parseWindowsCommandLine(agent.cmd);
+    return {
+      ...t,
+      program: { key, name: key, shell: false, agent: true },
+      foreground: { name: key, argv: argv.length ? argv : [agent.name], pid: agent.pid, cwd: t.foreground?.cwd ?? t.cwd },
+    };
+  });
 }
