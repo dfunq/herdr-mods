@@ -1,0 +1,321 @@
+// Copyright 2026 the herdr-sessions authors (maboch/herdr-sessions, mods/sessions-chrome/sessions.js)
+// Licensed under the Apache License, Version 2.0: see LICENSE.apache-2.0 and NOTICE in this folder.
+// Modified for herdr-mods: the parts of sessions.js that don't touch the app, moved here so they run
+// under `node` (tests/sessions.test.mjs). The live lists (spaces, panes, terminals) come in as
+// arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
+// Added: parseEtime (was inline in appAge) and countPrograms.
+
+export const SNAPSHOT_VERSION = 1;
+
+// How each agent resumes its most recent session. Values are inserted right
+// after the program name. A person can override any of them in settings.json:
+//   { "sessions": { "continue": { "opencode": ["--continue"] } } }
+// false means "start fresh" for that agent.
+export const CONTINUE = {
+  opencode: ["--continue"],
+  pi: ["--continue"],
+  pig: ["--continue"],
+  claude: ["--continue"],
+  "claude-code": ["--continue"],
+  codex: ["resume", "--last"],
+  gemini: ["--resume"],
+  crush: ["--continue"],
+  copilot: ["--continue"],
+  cursor: ["--continue"],
+  "cursor-agent": ["--continue"],
+  amp: ["--continue"],
+  grok: ["--continue"],
+  kimi: ["--continue"],
+  kiro: ["--resume"],
+  "kiro-cli": ["--resume"],
+  qoder: ["--continue"],
+  hermes: ["--continue"],
+  "dsh-tui": ["--continue"],
+  antigravity: ["--continue"],
+  agy: ["--continue"],
+};
+
+export const AGENT_KEYS = new Set([...Object.keys(CONTINUE), "agent"]);
+
+export function stripEmpty(object) {
+  const out = {};
+  for (const [key, value] of Object.entries(object)) {
+    if (value === undefined || value === null || value === "") continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+export function commandOf(pane, terminal) {
+  const fg = terminal?.foreground?.argv;
+  if (Array.isArray(fg) && fg.length) return [...fg];
+  const argv = terminal?.argv;
+  if (Array.isArray(argv) && argv.length) return [...argv];
+  return null;
+}
+
+export function liveCwd(pane, terminal) {
+  return terminal?.foreground?.cwd || pane?.cwd || terminal?.cwd || null;
+}
+
+// `pane.app` can lag behind a program that already exited (it remembers the
+// last agent that reported). The terminal's live foreground is the truth.
+export function agentKeyOf(pane, terminal) {
+  const report = terminal?.report?.app ?? terminal?.status?.app ?? null;
+  const key = terminal?.program?.key ?? pane?.program?.key ?? null;
+  const name = terminal?.foreground?.name ?? null;
+  if (report) return report;
+  if (terminal?.program?.agent || pane?.program?.agent) return key ?? name;
+  if (AGENT_KEYS.has(key)) return key;
+  if (AGENT_KEYS.has(name)) return name;
+  return key ?? name ?? null;
+}
+
+export function isAgent(pane, terminal) {
+  const program = terminal?.program ?? pane?.program ?? {};
+  return Boolean(
+    program.agent
+    || terminal?.report?.app
+    || terminal?.status?.app
+    || AGENT_KEYS.has(agentKeyOf(pane, terminal))
+    || AGENT_KEYS.has(terminal?.foreground?.name),
+  );
+}
+
+function customContinue(settings, key) {
+  const configured = settings?.sessions?.continue;
+  if (!configured || !Object.prototype.hasOwnProperty.call(configured, key)) return undefined;
+  const value = configured[key];
+  if (value === false || value === null) return [];
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.filter((v) => typeof v === "string");
+  return [];
+}
+
+export function continueArgs(settings, key) {
+  const custom = customContinue(settings, key);
+  if (custom !== undefined) return custom;
+  return CONTINUE[key] ?? [];
+}
+
+export function alreadyContinues(argv, args) {
+  if (!args.length) return false;
+  const rest = argv.slice(1);
+  // Already asked to continue/resume a session in any of the usual spellings.
+  if (rest.some((a) => a === "--continue" || a === "-c" || a === "--resume" || a === "-r" || a === "--session" || a === "-s" || a === "resume")) return true;
+  if (args[0] === "resume") return rest.some((a) => a === "--last" || a === "last");
+  return args.some((a) => rest.includes(a));
+}
+
+// A person starts agents from their interactive shell, where PATH and env come
+// from .zshrc/.bashrc. herdr-core on a remote machine has the bare SSH PATH,
+// so remote programs run through the same kind of shell the snapshot shows.
+export const POSIX_SHELL = /(^|\/)(sh|bash|zsh|dash|ksh)$/i;
+
+export function shellFromSnapshot(snapshot, machine) {
+  for (const space of snapshot.spaces) {
+    if ((space.machine ?? null) !== machine) continue;
+    for (const tab of space.tabs) {
+      for (const pane of tab.panes) {
+        if (pane.program === "shell" && pane.command && POSIX_SHELL.test(pane.command)) return pane.command;
+        if (POSIX_SHELL.test(pane.argv?.[0] ?? "")) return pane.argv[0];
+      }
+    }
+  }
+  return null;
+}
+
+export function shellFromTerminals(terminals, machine) {
+  for (const terminal of terminals) {
+    const address = terminal.address ?? "";
+    const slash = address.indexOf("/");
+    const name = slash === -1 ? null : address.slice(0, slash);
+    if ((name ?? null) !== machine) continue;
+    const program = terminal.foreground?.name ?? terminal.program?.name;
+    if (program && POSIX_SHELL.test(program)) return program;
+  }
+  return null;
+}
+
+export function wrapForShell(argv, shell) {
+  if (!argv?.length || !shell || !POSIX_SHELL.test(shell)) return argv;
+  // Already a shell wrapper (for example saved from an agent started by Herdr).
+  if (argv.some((arg) => typeof arg === "string" && arg.includes('"$@"'))) return argv;
+  return [shell, "-lic", '"$@"; exec "$0" -i', shell, ...argv];
+}
+
+export function baseRestoreArgv(saved, settings) {
+  const argv = Array.isArray(saved.argv) && saved.argv.length ? [...saved.argv] : null;
+  if (!saved.agent) return argv;
+  const key = saved.program || saved.app || (argv?.[0] ?? null);
+  if (!key) return argv;
+  const args = continueArgs(settings, key);
+  if (!args.length) return argv;
+  if (!argv) return [saved.command || key, ...args];
+  if (alreadyContinues(argv, args)) return argv;
+  return [argv[0], ...args, ...argv.slice(1)];
+}
+
+// `space.new` and `tab.new` already run argv through the machine's login shell;
+// `terminal.open` and `pane.split` do not, so those calls ask for the wrapper.
+export function restoreArgv(saved, settings, ctx, wrap = false) {
+  const argv = baseRestoreArgv(saved, settings);
+  return wrap && ctx?.machine ? wrapForShell(argv, ctx.shell) : argv;
+}
+
+export function describePane(pane, terminal, space) {
+  const program = terminal?.program ?? pane.program ?? {};
+  const wasShell = program.shell === true;
+  const argv = wasShell ? null : commandOf(pane, terminal);
+  const agent = isAgent(pane, terminal);
+  return {
+    argv: agent && !argv ? null : argv,
+    command: argv?.[0] ?? terminal?.foreground?.name ?? null,
+    agent,
+    program: agentKeyOf(pane, terminal),
+    app: terminal?.report?.app ?? terminal?.status?.app ?? null,
+    cwd: liveCwd(pane, terminal) || space.folder || null,
+    title: pane.title ?? terminal?.title ?? "",
+    focused: Boolean(pane.focused),
+    zoomed: Boolean(pane.zoomed),
+  };
+}
+
+// Every space with a running terminal, its tabs in order and each tab's panes
+// in the order their terminals started.
+export function buildSnapshot({ spaces, panes, terminals, now }) {
+  const allTerminals = new Map(terminals.map((t) => [t.address, t]));
+  const result = { version: SNAPSHOT_VERSION, saved_at: now, app: "herdr-app", spaces: [] };
+  for (const space of spaces) {
+    const tabs = [...(space.tabs ?? [])]
+      .sort((a, b) => a.index - b.index)
+      .map((tab) => {
+        const mine = panes.filter((p) => p.tab === tab.id && p.terminal)
+          .map((pane) => ({ pane, created: allTerminals.get(pane.terminal)?.created_ms ?? 0 }))
+          .sort((a, b) => a.created - b.created || String(a.pane.pane).localeCompare(String(b.pane.pane)))
+          .map(({ pane }) => describePane(pane, allTerminals.get(pane.terminal), space));
+        return {
+          id: tab.id, index: tab.index, name: tab.name, named: Boolean(tab.named),
+          active: Boolean(tab.active), settled: Boolean(tab.settled), panes: mine,
+        };
+      })
+      .filter((tab) => tab.panes.length);
+    if (!tabs.length) continue;
+    result.spaces.push({
+      id: space.id, index: space.index, name: space.name, named: Boolean(space.named),
+      folder: space.folder, machine: space.machine ?? null, active: Boolean(space.active), tabs,
+    });
+  }
+  return result;
+}
+
+export function parseSnapshot(raw) {
+  try {
+    if (!raw) return null;
+    const snapshot = JSON.parse(raw);
+    return snapshot && Array.isArray(snapshot.spaces) ? snapshot : null;
+  } catch {
+    return null;
+  }
+}
+
+export function countPrograms(snapshot) {
+  return snapshot.spaces.reduce((n, space) => n + space.tabs.reduce((m, tab) => m + tab.panes.length, 0), 0);
+}
+
+export function spaceScore(saved, current, savedPaneCwds, currentPaneCwds) {
+  if ((saved.machine ?? null) !== (current.machine ?? null)) return -1;
+  if (saved.id && current.id === saved.id) return 1000;
+  // A named space is identified by that name. A different one, even in the
+  // same folder, is a different space (restore must not merge into it).
+  if (saved.named) return saved.name === current.name ? 80 : -1;
+  let score = 0;
+  if (saved.name === current.name) score += 40;
+  if (saved.folder && current.folder === saved.folder) score += 20;
+  for (const cwd of savedPaneCwds) {
+    if (currentPaneCwds.has(cwd)) {
+      score += 12;
+      break;
+    }
+  }
+  return score;
+}
+
+export function tabScore(saved, current) {
+  if (saved.id && current.id === saved.id) return 1000;
+  // A named tab that isn't this one must not be reused just because its number matches.
+  if (saved.named) return saved.name === current.name ? 60 : -1;
+  let score = 0;
+  if (saved.name === current.name) score += 30;
+  if (saved.index === current.index) score += 2;
+  return score;
+}
+
+// The best unclaimed live space for a saved one, or null (then it's created).
+export function findSpace(saved, spaces, panes, claimed) {
+  const savedPaneCwds = new Set(saved.tabs.flatMap((t) => t.panes.map((p) => p.cwd)).filter(Boolean));
+  let best = null;
+  for (const space of spaces) {
+    if (claimed.has(space.id)) continue;
+    const tabIds = new Set((space.tabs ?? []).map((t) => t.id));
+    const cwds = new Set(panes.filter((p) => tabIds.has(p.tab) && p.cwd).map((p) => p.cwd));
+    const score = spaceScore(saved, space, savedPaneCwds, cwds);
+    if (score > 0 && (!best || score > best.score)) best = { space, score };
+  }
+  return best?.space ?? null;
+}
+
+export function findTab(space, saved, claimed) {
+  let best = null;
+  for (const tab of space.tabs ?? []) {
+    if (claimed.has(tab.id)) continue;
+    const score = tabScore(saved, tab);
+    if (score > 0 && (!best || score > best.score)) best = { tab, score };
+  }
+  return best?.tab ?? null;
+}
+
+export function sameCwd(a, b) {
+  const norm = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return norm(a) === norm(b);
+}
+
+// argv as saved can be a shell wrapper (`bash -c "sleep 120"`) while the live
+// foreground is the program it started (`sleep 120`). Treat those as the same
+// program so restoring twice doesn't add a second copy.
+export function commandsEquivalent(savedArgv, currentArgv) {
+  if (!savedArgv?.length || !currentArgv?.length) return false;
+  if (JSON.stringify(savedArgv) === JSON.stringify(currentArgv)) return true;
+  const shell = savedArgv.findIndex((arg) => /(^|\/)(sh|bash|zsh|dash|ksh|fish|nu|elvish|xonsh)$/.test(arg));
+  if (shell === -1) return false;
+  const c = savedArgv.indexOf("-c", shell + 1);
+  if (c === -1) return false;
+  let script = savedArgv.slice(c + 1).join(" ").trim();
+  if (script.startsWith("exec ")) script = script.slice(5);
+  return script === currentArgv.join(" ");
+}
+
+// Whether a live pane already runs what a saved pane ran (then restore leaves it).
+export function sameProgram(saved, pane, terminal) {
+  if (!sameCwd(saved.cwd, liveCwd(pane, terminal))) return false;
+  const currentAgent = isAgent(pane, terminal);
+  if (saved.agent) {
+    if (!currentAgent) return false;
+    const currentKey = agentKeyOf(pane, terminal);
+    return !saved.program || !currentKey || saved.program === currentKey || saved.app === currentKey;
+  }
+  const isShell = terminal?.program?.shell === true || pane.program?.shell === true;
+  if (!saved.argv) return isShell;
+  if (currentAgent || isShell) return false;
+  const current = commandOf(pane, terminal);
+  return Boolean(current) && commandsEquivalent(saved.argv, current);
+}
+
+// `ps -o etime=` ("[[dd-]hh:]mm:ss") as seconds, or null.
+export function parseEtime(text) {
+  const match = String(text ?? "").trim().match(/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/);
+  if (!match) return null;
+  const [, days, hours, minutes, seconds] = match.map((x) => Number(x) || 0);
+  return ((days * 24 + hours) * 60 + minutes) * 60 + seconds;
+}

@@ -2,7 +2,7 @@
 // All data comes from the `gh` CLI (your own login). Watched repos live in shared state "github.watch".
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, agents, window, layoutOptions, settings, appHome } from "herdr";
+import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, agents, window, layoutOptions, settings, appHome, run } from "herdr";
 import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
 import { listAgents, parseAgentNames, parseTreeNames } from "./agents.js";
@@ -747,6 +747,31 @@ export function installGithub(P) {
           .child(div().w(14).text_size(12).text_color(t.accent).child(on ? "✓" : ""));
       }));
   };
+  // ---- Sessions tab: the sessions mod's auto-restore (it owns settings.json's sessions.auto_restore) ----
+  P.renderSessionsTab = function (t, heading, note) {
+    const auto = shared("sessions.auto_restore"), busy = shared("sessions.busy");
+    const savedAt = Number(shared("sessions.saved_at")) || null;
+    const body = v_flex()
+      .child(heading("SAVE AND RESTORE"))
+      .child(note("Save sessions, in the sidebar or the command palette, keeps every space, tab and running program, folders included. Restore sessions opens only what's missing: it never closes a terminal, and agents come back with their own continue flag (claude --continue, codex resume --last)."));
+    if (auto === undefined || auto === null) {
+      return body.child(note("The Sessions block isn't in your layout yet. Upgrade & re-install herdr mods (herdr mods tab) adds it above Settings in the sidebar."));
+    }
+    return body
+      .child(h_flex().px(4).pb(12).text_size(12).text_color(t.dim)
+        .child(savedAt ? `Last saved ${new Date(savedAt).toLocaleString()}` : "Nothing saved yet."))
+      .child(h_flex().px(4).pb(14).gap(8)
+        .child(this.action("ss-save", busy === "save" ? "Saving…" : "Save now", () => run("sessions.save"), false))
+        .child(this.action("ss-restore", busy === "restore" ? "Restoring…" : "Restore now", () => run("sessions.restore"), false)))
+      .child(heading("AT STARTUP"))
+      .child(h_flex().id("ss-auto").px(10).py(10).mb(12).gap(10).items_center().rounded(8).border(1).border_color(t.border)
+        .child(v_flex().flex_1().gap(2).child(div().text_size(12.5).font_semibold().child("Auto-restore sessions"))
+          .child(div().text_size(11).text_color(t.dim).child(auto ? "On: the last save comes back when herdr starts" : "Off: saved sessions wait for Restore")))
+        .child(div().id("tg-sessions-auto").w(36).h(20).flex_none().rounded(10).p(2).bg(auto ? t.accent : t.input)
+          .on_click(() => run(auto ? "sessions.auto-off" : "sessions.auto-on"))
+          .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(Boolean(auto), el => el.ml(16)))))
+      .child(note("Applies now, not on Save below. Kept in herdr's settings.json as sessions.auto_restore; sessions.continue there changes an agent's continue flag (false starts it fresh)."));
+  };
   P.renderModsTab = function (t, heading, note) {
     const st = this.modsStamp, loaded = shared("herdr-mods.loaded");
     const run = this.modsRun;
@@ -787,7 +812,7 @@ export function installGithub(P) {
       .bg(on ? t.accent : t.input).on_click((_e, cx) => { flip(); cx.notify(); })
       .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(on, el => el.ml(16)));
     const tabs = [["jira", "Jira", image("mods/work/icons/jira.svg").w(14).h(14)],
-      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null], ["voice", "Voice", null], ["mods", "herdr mods", null]];
+      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null], ["voice", "Voice", null], ["sessions", "Sessions", null], ["mods", "herdr mods", null]];
     const tabBar = h_flex().px(14).pt(8).flex_none().gap(2).border_b(1).border_color(t.border)
       .children(tabs.map(([k, label, icon]) => {
         const on = this.stTab === k;
@@ -822,6 +847,8 @@ export function installGithub(P) {
           .child(Input.new(this.keysInput).flex_1().h_full().text_size(12).text_color(t.foreground)));
     } else if (this.stTab === "voice") {
       body = this.renderVoiceTab(t, heading, note);
+    } else if (this.stTab === "sessions") {
+      body = this.renderSessionsTab(t, heading, note);
     } else if (this.stTab === "mods") {
       body = this.renderModsTab(t, heading, note);
     } else if (this.stTab === "agents") {

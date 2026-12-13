@@ -157,6 +157,16 @@
           }
         },
         {
+          "id": "sessions",
+          "type": "block",
+          "content": {
+            "mod": "sessions"
+          },
+          "size": {
+            "px": 66
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "content": {
