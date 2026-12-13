@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Sessions",
+  "palette": [
+    { "title": "Sessions: save every space, tab and running program", "command": "sessions.save", "words": "snapshot" },
+    { "title": "Sessions: restore what's missing from the last save", "command": "sessions.restore", "words": "recover reopen" },
+    { "title": "Sessions: switch auto-restore at startup on or off", "command": "sessions.auto", "words": "startup launch" }
+  ]
+}

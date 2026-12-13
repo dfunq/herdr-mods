@@ -1,0 +1,148 @@
+// The sessions mod's save and match logic (mods/sessions/logic.js): node --test tests/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  alreadyContinues, baseRestoreArgv, buildSnapshot, commandsEquivalent, countPrograms, findSpace, findTab,
+  parseEtime, parseSnapshot, restoreArgv, sameCwd, sameProgram, wrapForShell,
+} from "../mods/sessions/logic.js";
+
+const shell = { key: "shell", name: "zsh", shell: true, agent: false };
+const claude = { key: "claude", name: "Claude Code", shell: false, agent: true };
+const prog = { key: "program", name: "sleep", shell: false, agent: false };
+
+function live() {
+  const spaces = [
+    { id: "s1", index: 0, name: "api", named: true, folder: "/w/api", machine: null, active: true,
+      tabs: [{ id: "t2", index: 1, name: "2", named: false }, { id: "t1", index: 0, name: "agent", named: true, active: true }] },
+    { id: "s2", index: 1, name: "empty", named: false, folder: "/w", machine: null, tabs: [{ id: "t3", index: 0, name: "1" }] },
+  ];
+  const panes = [
+    { pane: "p2", tab: "t1", terminal: "a2", cwd: "/w/api", focused: true, program: claude },
+    { pane: "p1", tab: "t1", terminal: "a1", cwd: "/w/api", program: shell },
+    { pane: "p3", tab: "t2", terminal: "a3", cwd: "/w/api/src", program: prog },
+    { pane: "p4", tab: "t3", terminal: null, mod: "files" },
+  ];
+  const terminals = [
+    { address: "a1", created_ms: 1, program: shell, foreground: { name: "zsh", argv: ["zsh"] } },
+    { address: "a2", created_ms: 2, program: claude, report: { app: "claude" }, foreground: { name: "claude", argv: ["claude", "--model", "opus"] } },
+    { address: "a3", created_ms: 3, program: prog, foreground: { name: "sleep", argv: ["sleep", "120"], cwd: "/w/api/src" } },
+  ];
+  return { spaces, panes, terminals };
+}
+
+test("a snapshot keeps spaces with terminals, tabs in order and panes in start order", () => {
+  const snap = buildSnapshot({ ...live(), now: 42 });
+  assert.equal(snap.version, 1);
+  assert.equal(snap.saved_at, 42);
+  assert.deepEqual(snap.spaces.map(s => s.id), ["s1"], "a space with only a mod pane isn't saved");
+  const [space] = snap.spaces;
+  assert.deepEqual(space.tabs.map(t => t.id), ["t1", "t2"]);
+  assert.deepEqual(space.tabs[0].panes.map(p => p.argv), [null, ["claude", "--model", "opus"]], "the shell first: it started first");
+  const agent = space.tabs[0].panes[1];
+  assert.equal(agent.agent, true);
+  assert.equal(agent.program, "claude");
+  assert.equal(agent.focused, true);
+  assert.deepEqual(space.tabs[1].panes[0].cwd, "/w/api/src");
+  assert.equal(countPrograms(snap), 3);
+});
+
+test("a snapshot survives JSON, and a broken file reads as none", () => {
+  const snap = buildSnapshot({ ...live(), now: 1 });
+  assert.deepEqual(parseSnapshot(JSON.stringify(snap)), snap);
+  assert.equal(parseSnapshot(""), null);
+  assert.equal(parseSnapshot("{oops"), null);
+  assert.equal(parseSnapshot('{"spaces": 3}'), null);
+});
+
+test("agents come back with their continue flag, put right after the program", () => {
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude", argv: ["claude", "--model", "opus"] }, {}),
+    ["claude", "--continue", "--model", "opus"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "codex", argv: ["codex"] }, {}), ["codex", "resume", "--last"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude", argv: null, command: "claude" }, {}), ["claude", "--continue"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude", argv: ["claude", "-c"] }, {}), ["claude", "-c"], "already continuing");
+  assert.deepEqual(baseRestoreArgv({ agent: false, argv: ["sleep", "120"] }, {}), ["sleep", "120"]);
+  assert.equal(baseRestoreArgv({ agent: false, argv: null }, {}), null, "a shell opens as a plain terminal");
+});
+
+test("settings can change or turn off an agent's continue flag", () => {
+  const settings = { sessions: { continue: { claude: false, pi: "--resume", mine: ["--again"] } } };
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "claude", argv: ["claude"] }, settings), ["claude"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "pi", argv: ["pi"] }, settings), ["pi", "--resume"]);
+  assert.deepEqual(baseRestoreArgv({ agent: true, program: "mine", argv: ["mine"] }, settings), ["mine", "--again"]);
+});
+
+test("alreadyContinues knows the usual spellings", () => {
+  assert.equal(alreadyContinues(["codex", "resume", "--last"], ["resume", "--last"]), true);
+  assert.equal(alreadyContinues(["claude", "--resume", "x"], ["--continue"]), true);
+  assert.equal(alreadyContinues(["claude"], ["--continue"]), false);
+  assert.equal(alreadyContinues(["claude"], []), false);
+});
+
+test("only a remote pane opened beside another goes through the machine's shell", () => {
+  const saved = { agent: false, argv: ["htop"] };
+  assert.deepEqual(restoreArgv(saved, {}, { machine: null, shell: "zsh" }, true), ["htop"]);
+  assert.deepEqual(restoreArgv(saved, {}, { machine: "box", shell: "bash" }, false), ["htop"]);
+  assert.deepEqual(restoreArgv(saved, {}, { machine: "box", shell: "bash" }, true), ["bash", "-lic", '"$@"; exec "$0" -i', "bash", "htop"]);
+  assert.deepEqual(wrapForShell(["htop"], "fish"), ["htop"], "not a POSIX shell");
+});
+
+test("a named space or tab is only ever matched by its name", () => {
+  const { spaces, panes } = live();
+  const saved = { id: "old", name: "api", named: true, machine: null, tabs: [{ panes: [{ cwd: "/w/api" }] }] };
+  assert.equal(findSpace(saved, spaces, panes, new Set())?.id, "s1");
+  assert.equal(findSpace({ ...saved, name: "web" }, spaces, panes, new Set()), null, "same folder, other name: a new space");
+  assert.equal(findSpace(saved, spaces, panes, new Set(["s1"])), null, "claimed already");
+  assert.equal(findSpace({ ...saved, machine: "box" }, spaces, panes, new Set()), null, "other machine");
+  assert.equal(findTab(spaces[0], { id: "x", name: "agent", named: true, index: 5 }, new Set())?.id, "t1");
+  assert.equal(findTab(spaces[0], { id: "x", name: "other", named: true, index: 0 }, new Set()), null);
+});
+
+test("an unnamed space is found by name, folder and pane folders; its id wins outright", () => {
+  const { spaces, panes } = live();
+  const saved = { id: "gone", name: "?", named: false, folder: "/w/api", machine: null, tabs: [{ panes: [] }] };
+  assert.equal(findSpace(saved, spaces, panes, new Set())?.id, "s1");
+  assert.equal(findSpace({ ...saved, id: "s2" }, spaces, panes, new Set())?.id, "s2");
+  assert.equal(findSpace({ ...saved, folder: "/nowhere" }, spaces, panes, new Set()), null);
+});
+
+test("a running program is recognised, so restoring twice adds nothing", () => {
+  const { panes, terminals } = live();
+  const snap = buildSnapshot({ ...live(), now: 1 });
+  const [agentTab, sleepTab] = snap.spaces[0].tabs;
+  const t = addr => terminals.find(x => x.address === addr);
+  assert.equal(sameProgram(agentTab.panes[0], panes[1], t("a1")), true, "the shell");
+  assert.equal(sameProgram(agentTab.panes[1], panes[0], t("a2")), true, "the agent");
+  assert.equal(sameProgram(sleepTab.panes[0], panes[2], t("a3")), true, "the program");
+  assert.equal(sameProgram(agentTab.panes[1], panes[1], t("a1")), false, "a shell isn't the agent");
+  assert.equal(sameProgram(agentTab.panes[0], panes[2], t("a3")), false, "other folder");
+});
+
+test("a saved shell wrapper matches the program it started", () => {
+  assert.equal(commandsEquivalent(["bash", "-c", "exec sleep 120"], ["sleep", "120"]), true);
+  assert.equal(commandsEquivalent(["/bin/zsh", "-c", "sleep 120"], ["sleep", "120"]), true);
+  assert.equal(commandsEquivalent(["sleep", "120"], ["sleep", "60"]), false);
+  assert.equal(commandsEquivalent(null, ["sleep"]), false);
+});
+
+test("folders compare without trailing slashes, and the same with either slash", () => {
+  assert.equal(sameCwd("/w/api/", "/w/api"), true);
+  assert.equal(sameCwd("C:\\w\\api", "C:/w/api/"), true);
+  assert.equal(sameCwd("/w/api", "/w/web"), false);
+});
+
+test("ps elapsed time reads as seconds", () => {
+  assert.equal(parseEtime("  00:07\n"), 7);
+  assert.equal(parseEtime("01:02:03"), 3723);
+  assert.equal(parseEtime("2-00:00:01"), 172801);
+  assert.equal(parseEtime(""), null);
+});
+
+test("every adapted file keeps the upstream copyright header", () => {
+  for (const f of ["logic.js", "sessions.js", "main.js"]) {
+    const head = readFileSync(new URL(`../mods/sessions/${f}`, import.meta.url), "utf8").split("\n").slice(0, 2).join("\n");
+    assert.match(head, /Copyright 2026 the herdr-sessions authors/, f);
+    assert.match(head, /Apache License, Version 2.0/, f);
+  }
+  assert.match(readFileSync(new URL("../mods/sessions/NOTICE", import.meta.url), "utf8"), /Copyright 2026 the herdr-sessions authors/);
+});

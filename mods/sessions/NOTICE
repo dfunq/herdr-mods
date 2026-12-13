@@ -1,0 +1,17 @@
+The sessions mod adapts code from Herdr Session Save & Restore
+(github.com/maboch/herdr-sessions), which carries this notice:
+
+  Herdr Session Save & Restore
+  Copyright 2026 the herdr-sessions authors
+
+  This package contains a modified copy of the `workspace-chrome` mod shipped
+  with Herdr (https://herdr.dev), Copyright the Herdr authors, licensed under
+  the Apache License, Version 2.0 (see LICENSE).
+
+  The SVG icons in mods/sessions-chrome are from Lucide (https://lucide.dev),
+  ISC License, as shipped with Herdr's mods.
+
+It is licensed under the Apache License, Version 2.0 (LICENSE.apache-2.0 in
+this folder). logic.js and sessions.js are a modified, split copy of its
+sessions.js; main.js adapts its main.js. Each of those files says what was
+changed. The icons in icons/ are its Lucide icons, unchanged.

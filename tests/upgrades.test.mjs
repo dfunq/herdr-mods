@@ -51,7 +51,9 @@ test("a fresh layout already holds what each step adds, where it adds it", () =>
         // A block a later step moves is checked where that step puts it.
         if (steps.slice(steps.indexOf(s)).some(m => m.op === "move" && m.id === s.block.id)) continue;
         assert.equal(hit.parent.id, s.parent, s.name);
-        const ids = hit.parent.children.map(c => c.id), at = ids.indexOf(s.block.id);
+        // A block a later step inserts may sit between this one and its sibling.
+        const added = id => later.some(m => m.op === "insert" && m.block.id === id);
+        const ids = hit.parent.children.map(c => c.id).filter(id => id === s.block.id || id === s.before || id === s.after || !added(id)), at = ids.indexOf(s.block.id);
         if (s.before && !moved(s.before)) assert.equal(ids[at + 1], s.before, s.name);
         if (s.after && !moved(s.after)) assert.equal(ids[at - 1], s.after, s.name);
       }

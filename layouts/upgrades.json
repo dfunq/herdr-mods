@@ -428,6 +428,22 @@
             "px": 180
           }
         }
+      },
+      {
+        "name": "sessions: sidebar block",
+        "op": "insert",
+        "parent": "sidebar",
+        "before": "sidebar-footer",
+        "block": {
+          "id": "sessions",
+          "type": "block",
+          "content": {
+            "mod": "sessions"
+          },
+          "size": {
+            "px": 66
+          }
+        }
       }
     ]
   }
