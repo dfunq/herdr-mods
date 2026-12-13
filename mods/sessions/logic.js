@@ -55,6 +55,13 @@ export function agentArgv(argv, key) {
   return argv.slice(1).some((a) => names.has(baseName(a))) ? argv : null;
 }
 
+// Where the agent is in its argv: 0 unless a shell wraps it, then the first argument naming it (-1: none).
+export function agentIndex(argv, key) {
+  if (!ANY_SHELL.test(argv[0])) return 0;
+  const names = new Set([key, LAUNCH[key]].filter(Boolean).map(baseName));
+  return argv.findIndex((a, i) => i > 0 && names.has(baseName(a)));
+}
+
 export function stripEmpty(object) {
   const out = {};
   for (const [key, value] of Object.entries(object)) {
@@ -174,8 +181,11 @@ export function baseRestoreArgv(saved, settings) {
   const args = continueArgs(settings, key);
   if (!args.length) return argv ?? [command];
   if (!argv) return [command, ...args];
-  if (alreadyContinues(argv, args)) return argv;
-  return [argv[0], ...args, ...argv.slice(1)];
+  // The flags go right after the agent, never after a shell that wraps it (pwsh -Command claude.exe, zsh "$@").
+  const at = agentIndex(argv, key);
+  if (at < 0) return [command, ...args];
+  if (alreadyContinues(argv.slice(at), args)) return argv;
+  return [...argv.slice(0, at + 1), ...args, ...argv.slice(at + 1)];
 }
 
 // `space.new` and `tab.new` already run argv through the machine's login shell;
