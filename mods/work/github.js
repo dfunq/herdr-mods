@@ -6,7 +6,7 @@ import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeO
 import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
 import { listAgents, parseAgentNames, parseTreeNames } from "./agents.js";
-import { STAMP, parseStamp, clonePath, installerCommand, parseResult, resultLines, named } from "./settings.js";
+import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResult, resultLines, checkLines, named } from "./settings.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
 
@@ -571,7 +571,7 @@ export function installGithub(P) {
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
   P.ghSettingsInit = function (cx, tab) {
     this.stTab = ["jira", "github", "linking", "agents", "mods"].includes(tab) ? tab : "jira";
-    this.modsRun = null;
+    this.modsRun = null; this.modsCheck = null;
     // Agents go by name here, as in the send dialog: the default saved is the name it looks for.
     this.defAgent = agentName((shared("jira.send") || {}).agent || "");
     this.agentList = liveAgents().map(a => a.name);
@@ -607,7 +607,7 @@ export function installGithub(P) {
   P.upgradeMods = function (cx) {
     const clone = clonePath(this.modsStamp?.source, home());
     if (!clone || this.modsRun?.busy) return;
-    this.modsRun = { busy: true };
+    this.modsRun = { busy: true }; this.modsCheck = null;
     cx.notify();
     cx.spawn(async cx => {
       const { cmd, args } = installerCommand(clone, onWindows());
@@ -615,6 +615,19 @@ export function installGithub(P) {
       try { run = await exec(cmd, args, { timeout: 180000, cwd: clone }); } catch (e) { run = { code: -1, stdout: "", stderr: "", error: String(e?.message || e) }; }
       this.modsRun = { busy: false, ...resultLines(parseResult(run.stdout), run) };
       this.loadModsStamp(cx);
+      cx.notify();
+    });
+  };
+  P.checkMods = function (cx) {
+    const clone = clonePath(this.modsStamp?.source, home());
+    if (!clone || this.modsCheck?.busy || this.modsRun?.busy) return;
+    this.modsCheck = { busy: true };
+    cx.notify();
+    cx.spawn(async cx => {
+      const { cmd, args } = checkCommand(clone, onWindows());
+      let run;
+      try { run = await exec(cmd, args, { timeout: 60000, cwd: clone }); } catch (e) { run = { code: -1, stdout: "", stderr: "", error: String(e?.message || e) }; }
+      this.modsCheck = { busy: false, ...checkLines(parseResult(run.stdout), run) };
       cx.notify();
     });
   };
@@ -637,7 +650,12 @@ export function installGithub(P) {
     }
     return body
       .child(note("Brings your clone up to date when that's safe (a clean checkout of its main branch), then installs it: every mod, new layouts and the layout upgrades. What it replaces is backed up first, and nothing is deleted."))
-      .child(h_flex().px(4).pb(10).child(this.action("mods-upgrade", run?.busy ? "Upgrading…" : "Upgrade & re-install herdr mods", cx => this.upgradeMods(cx), true)))
+      .child(h_flex().px(4).pb(10).gap(8)
+        .child(this.action("mods-check", this.modsCheck?.busy ? "Checking…" : "Check for updates", cx => this.checkMods(cx), false))
+        .child(this.action("mods-upgrade", run?.busy ? "Upgrading…" : "Upgrade & re-install herdr mods", cx => this.upgradeMods(cx), true)))
+      .when(Boolean(this.modsCheck && !this.modsCheck.busy && !run), el => el.child(v_flex().mx(4).mb(10).p(10).gap(4).rounded(8).border(1)
+        .border_color(!this.modsCheck.ok ? t.blocked : this.modsCheck.newer ? t.accent : t.border)
+        .children((this.modsCheck.lines || []).map(l => div().text_size(11.5).text_color(this.modsCheck.ok ? t.foreground : t.blocked).child(l)))))
       .when(Boolean(run && !run.busy), el => el.child(v_flex().mx(4).p(10).gap(4).rounded(8).border(1)
         .border_color(run.ok ? t.border : t.blocked)
         .children((run.lines || []).map(l => div().text_size(11.5).text_color(run.ok ? t.foreground : t.blocked).child(l)))));

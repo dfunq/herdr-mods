@@ -134,3 +134,33 @@ def update(src, anyway=False):
     out.update(pulled=True, commits=behind, upstream=upstream, **{"from": before, "to": after,
                "from_version": from_version, "to_version": _version(src)})
     return out
+
+
+def check(src):
+    """Fetch and say whether the checkout at src is behind its remote, changing nothing in it. Returns a dict:
+    fetched: False when the remote couldn't be reached; current: VERSION here; latest: VERSION on the remote branch;
+    behind/ahead: commit counts; upstream: the branch it follows; why: a plain sentence when it can't tell."""
+    out = {"fetched": False, "current": _version(src), "latest": "", "behind": 0, "ahead": 0, "upstream": "", "why": ""}
+    if not os.path.isdir(os.path.join(src, ".git")) and not os.path.isfile(os.path.join(src, ".git")):
+        out["why"] = "the folder isn't a git checkout, so there's nothing to check against"
+        return out
+    ok, upstream, _ = _git(src, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    if not ok or not upstream:
+        out["why"] = "its branch doesn't follow a branch on a remote"
+        return out
+    out["upstream"] = upstream
+    remote = upstream.split("/", 1)[0]
+    ok, _, err = _git(src, "fetch", "--quiet", "--no-tags", remote, timeout=FETCH_TIMEOUT_S)
+    out["fetched"] = ok
+    if not ok:
+        out["why"] = f"couldn't reach {remote} ({_first_line(err) or 'no answer'})"
+        return out
+    ok, counts, _ = _git(src, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+    try:
+        out["ahead"], out["behind"] = (int(x) for x in counts.split())
+    except ValueError:
+        out["why"] = f"couldn't compare it with {upstream}"
+        return out
+    ok, text, _ = _git(src, "show", "@{upstream}:VERSION")
+    out["latest"] = (text.splitlines()[0].strip()[:40] if ok and text else "")
+    return out
