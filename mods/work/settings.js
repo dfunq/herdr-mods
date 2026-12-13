@@ -92,3 +92,33 @@ export function checkLines(r, run) {
   if (r.ahead > 0) lines.push(`Your clone also has ${plural(r.ahead, "commit")} of its own.`);
   return { ok: true, newer: false, lines };
 }
+
+// ---- The Voice tab: herdr voice's settings, run through ~/.herdr-voice/voiced.py (voice-source.js) ----
+
+// What the Voice tab says about the helper: {state, text, busy}. state is off, installing, fetching, error, waiting,
+// paused, listening or ready (installed, Voice off).
+export function voiceStatus(v) {
+  v = v || {};
+  if (v.helper === "installing") return { state: "installing", text: `Installing: ${v.install || "starting"}…`, busy: true };
+  if (v.fetch) {
+    const pct = v.fetch.total ? Math.floor((100 * (v.fetch.done || 0)) / v.fetch.total) : 0;
+    return { state: "fetching", text: `Fetching ${v.fetch.model}: ${pct}%`, busy: true };
+  }
+  if (v.error) return { state: v.error.startsWith("peerlink's own voice") ? "waiting" : "error", text: v.error, busy: false };
+  if (!v.installed) return { state: "off", text: "The voice helper isn't installed yet. It runs speech recognition on this computer: nothing you say leaves it.", busy: false };
+  if (!v.on) return { state: "ready", text: "Installed. Switch Voice on to start listening.", busy: false };
+  if (v.paused) return { state: "paused", text: "The microphone is paused: click the mic to listen again.", busy: false };
+  if (v.helper === "running") return { state: "listening", text: `Listening on ${v.device || "the default microphone"}.`, busy: false };
+  return { state: "starting", text: "Starting the microphone…", busy: true };
+}
+
+// A model as the Voice tab lists it: "small.en · 488 MB · more accurate, a little slower".
+export const modelLabel = m => [m.name, m.mb ? `${m.mb} MB` : "", m.about || ""].filter(Boolean).join(" · ");
+
+// The waits, checked as voiced checks them: {voice_send_delay, voice_pause} or {error}.
+export function voiceTimings(delayText, pauseText) {
+  const d = Number(String(delayText).trim()), p = Number(String(pauseText).trim());
+  if (!Number.isFinite(d) || d < 0 || d > 10) return { error: "The wait before sending is from 0 to 10 seconds." };
+  if (!Number.isFinite(p) || p < 0.6 || p > 3) return { error: "The pause that ends a sentence is from 0.6 to 3 seconds." };
+  return { voice_send_delay: d, voice_pause: p };
+}

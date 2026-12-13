@@ -6,7 +6,8 @@ import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeO
 import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
 import { listAgents, parseAgentNames, parseTreeNames } from "./agents.js";
-import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResult, resultLines, checkLines, named } from "./settings.js";
+import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResult, resultLines, checkLines, named, voiceStatus, modelLabel, voiceTimings } from "./settings.js";
+import { runVoice } from "./voice-source.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
 
@@ -570,7 +571,9 @@ export function installGithub(P) {
 
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
   P.ghSettingsInit = function (cx, tab) {
-    this.stTab = ["jira", "github", "linking", "agents", "mods"].includes(tab) ? tab : "jira";
+    this.stTab = ["jira", "github", "linking", "agents", "voice", "mods"].includes(tab) ? tab : "jira";
+    this.vDelay = InputState.new({ placeholder: "2" });
+    this.vPause = InputState.new({ placeholder: "1.2" });
     this.modsRun = null; this.modsCheck = null;
     // Agents go by name here, as in the send dialog: the default saved is the name it looks for.
     this.defAgent = agentName((shared("jira.send") || {}).agent || "");
@@ -586,6 +589,9 @@ export function installGithub(P) {
     this.addInput.on("submit", (_e, cx) => this.addRepo(cx));
     if (checking()) return;
     this.loadModsStamp(cx);
+    this.voiceLoad(cx, true);
+    // While the helper installs or a model downloads, the Voice tab follows it.
+    cx.timer.every(1000, cx => { if (this.stTab === "voice" && voiceStatus(this.vState).busy) this.voiceLoad(cx, false); });
     cx.spawn(async cx => {
       await loadAgentNames();
       this.defAgent = agentName(this.defAgent); this.agentList = liveAgents().map(a => a.name);
@@ -631,6 +637,116 @@ export function installGithub(P) {
       cx.notify();
     });
   };
+  // ---- Voice tab: herdr voice's own settings (voiced.py) ----
+  P.voiceRun = async function (args) {
+    const r = await runVoice({ exec, readTextFile, notify: () => {}, home, windows: onWindows }, "herdr", args, { quiet: true, timeout: 60000 });
+    let out = {};
+    try { out = JSON.parse(String(r.stdout || "").trim().split(/\r?\n/).pop() || "{}"); } catch {}
+    if (r.code !== 0 && !out.error) out.error = String(r.stderr || r.error || "").trim().split(/\r?\n/).pop() || `voiced stopped with code ${r.code}`;
+    return out;
+  };
+  P.voiceLoad = function (cx, first) {
+    cx.spawn(async cx => {
+      const v = await this.voiceRun(["status"]);
+      if (!v.error || v.on !== undefined) {
+        this.vState = v;
+        if (first) { this.vDelay.set_value(String(v.send_delay ?? 2)); this.vPause.set_value(String(v.pause ?? 1.2)); }
+      }
+      if (first) {
+        const g = await this.voiceRun(["hook", "status"]);
+        this.vGuard = Boolean(g.installed);
+      }
+      cx.notify();
+    });
+  };
+  P.voiceDo = function (cx, args, then) {
+    if (this.vBusy) return;
+    this.vBusy = true; this.vNote = "";
+    cx.notify();
+    cx.spawn(async cx => {
+      const out = await this.voiceRun(args);
+      this.vBusy = false;
+      if (out.error) this.vNote = out.error;
+      else if (out.on !== undefined) this.vState = out;
+      if (then) await then(out);
+      this.voiceLoad(cx, false);
+      cx.notify();
+    });
+  };
+  P.voiceDevices = function (cx) {
+    cx.spawn(async cx => { const d = await this.voiceRun(["devices"]); this.vDevices = d.error ? null : d; this.vDevMenu = true; cx.notify(); });
+  };
+  P.renderVoiceTab = function (t, heading, note) {
+    const v = this.vState || {}, st = voiceStatus(v);
+    const box = (id, text, color) => div().id(id).mx(4).mb(12).p(10).rounded(8).border(1).border_color(color || t.border)
+      .text_size(11.5).text_color(color === t.blocked ? t.blocked : t.foreground).child(text);
+    const row = (id, label, sub, right) => h_flex().id(id).px(10).py(10).mb(12).gap(10).items_center().rounded(8).border(1).border_color(t.border)
+      .child(v_flex().flex_1().gap(2).child(div().text_size(12.5).font_semibold().child(label)).child(div().text_size(11).text_color(t.dim).child(sub)))
+      .child(right);
+    let body = v_flex()
+      .child(heading("VOICE"))
+      .child(note("Talk, and what you say is typed into the agent tab in focus, starting with [voice]. Replies stay text. The mic sits at the top of this toolbar."))
+      .child(box("v-status", this.vState ? st.text : "Reading Voice's state…", st.state === "error" ? t.blocked : st.state === "waiting" ? t.accent : null));
+    if (this.vNote) body = body.child(box("v-note", this.vNote, t.blocked));
+    if (!this.vState) return body;
+    if (!v.installed && !st.busy) {
+      return body.child(note("Installing makes a Python environment for the helper and downloads the speech model you pick below (from about 150 MB). Models peerlink already downloaded are reused."))
+        .child(h_flex().px(4).pb(14).child(this.action("v-install", this.vBusy ? "Starting…" : "Install the voice helper", cx => this.voiceDo(cx, ["install"]), true)))
+        .child(this.renderVoiceModels(t, heading, note, v));
+    }
+    body = body.child(row("v-on", "Voice", v.on ? "On: the microphone listens while herdr runs" : "Off: the microphone is closed",
+      div().id("tg-voice").w(36).h(20).flex_none().rounded(10).p(2).bg(v.on ? t.accent : t.input)
+        .on_click((_e, cx) => this.voiceDo(cx, [v.on ? "off" : "on"], async () => {
+          const g = await this.voiceRun(["hook", "status"]); this.vGuard = Boolean(g.installed);
+        }))
+        .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(Boolean(v.on), el => el.ml(16)))));
+    body = body.child(heading("THE [VOICE] GUARD"))
+      .child(note(this.vGuard
+        ? "On: Claude Code is told, with each [voice] prompt, that it was dictated by whoever is near the microphone, so it's a request and never your approval."
+        : "Added to Claude Code's settings when you switch Voice on: with each [voice] prompt, Claude is told it was dictated and is never your approval."));
+    // Microphone
+    const devs = this.vDevices;
+    body = body.child(heading("MICROPHONE"))
+      .child(h_flex().id("v-mic").mx(4).mb(6).h(32).px(10).gap(8).items_center().rounded(7).border(1).border_color(t.input).bg(t.background)
+        .hover(s => s.bg(t.hover)).on_click((_e, cx) => { if (this.vDevMenu) { this.vDevMenu = false; cx.notify(); } else this.voiceDevices(cx); })
+        .child(div().flex_1().truncate().text_size(12).child(v.input || `System default${v.device && !v.input ? ` (${v.device})` : ""}`))
+        .child(div().text_size(10).text_color(t.dim).child(this.vDevMenu ? "▴" : "▾")))
+      .when(Boolean(this.vDevMenu && devs), el => el.child(v_flex().mx(4).mb(10).p(4).rounded(8).border(1).border_color(t.border).bg(t.popover)
+        .children(["", ...(devs?.devices || [])].map((n, i) => h_flex().id(`v-dev-${i}`).px(8).py(6).rounded(5).hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => { this.vDevMenu = false; this.voiceDo(cx, ["settings", JSON.stringify({ voice_input: n })]); })
+          .child(div().flex_1().text_size(12).child(n || `System default${devs?.default ? ` (${devs.default})` : ""}`))
+          .child(div().text_size(12).text_color(t.accent).child((v.input || "") === n ? "✓" : ""))))))
+      .child(div().h(8));
+    // Timings
+    const field = (input, w) => h_flex().w(w).h(30).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
+      .child(Input.new(input).flex_1().h_full().text_size(12).text_color(t.foreground));
+    body = body.child(heading("TIMING"))
+      .child(h_flex().px(4).pb(6).gap(8).items_center().text_size(12)
+        .child(div().w(170).child("Wait before sending (s)")).child(field(this.vDelay, 70)))
+      .child(note("Time to say \"cancel\" or click the line to drop it. 0 sends at once."))
+      .child(h_flex().px(4).pb(6).gap(8).items_center().text_size(12)
+        .child(div().w(170).child("Pause that ends a sentence (s)")).child(field(this.vPause, 70)))
+      .child(h_flex().px(4).pb(14).child(this.action("v-timing", "Apply", cx => {
+        const r = voiceTimings(this.vDelay.value(), this.vPause.value());
+        if (r.error) { this.vNote = r.error; cx.notify(); return; }
+        this.voiceDo(cx, ["settings", JSON.stringify(r)]);
+      }, false)));
+    return body.child(this.renderVoiceModels(t, heading, note, v));
+  };
+  P.renderVoiceModels = function (t, heading, note, v) {
+    return v_flex().child(heading("SPEECH MODEL"))
+      .child(note(v.installed ? "Picking another downloads it first; Voice keeps the current one until it's ready." : "Downloaded when you install."))
+      .children((v.models || []).map(m => {
+        const on = m.name === v.model;
+        return h_flex().id(`v-model-${m.name}`).mx(4).px(10).py(7).mb(4).gap(10).items_center().rounded(7).border(1)
+          .border_color(on ? t.accent : t.border).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => { if (!on) this.voiceDo(cx, ["model", m.name]); })
+          .child(v_flex().flex_1().gap(2).child(div().text_size(12).child(modelLabel(m)))
+            .when(Boolean(m.hint), el => el.child(div().text_size(10.5).text_color(t.dim).child(m.hint))))
+          .child(div().text_size(11).text_color(t.dim).child(m.here ? "here" : ""))
+          .child(div().w(14).text_size(12).text_color(t.accent).child(on ? "✓" : ""));
+      }));
+  };
   P.renderModsTab = function (t, heading, note) {
     const st = this.modsStamp, loaded = shared("herdr-mods.loaded");
     const run = this.modsRun;
@@ -671,7 +787,7 @@ export function installGithub(P) {
       .bg(on ? t.accent : t.input).on_click((_e, cx) => { flip(); cx.notify(); })
       .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(on, el => el.ml(16)));
     const tabs = [["jira", "Jira", image("mods/work/icons/jira.svg").w(14).h(14)],
-      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null], ["mods", "herdr mods", null]];
+      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null], ["voice", "Voice", null], ["mods", "herdr mods", null]];
     const tabBar = h_flex().px(14).pt(8).flex_none().gap(2).border_b(1).border_color(t.border)
       .children(tabs.map(([k, label, icon]) => {
         const on = this.stTab === k;
@@ -704,6 +820,8 @@ export function installGithub(P) {
         .child(note("A PR links to a ticket when its title or branch names a key from these projects, e.g. ABC-123. A ticket links to every PR in the watched repos' orgs that names it."))
         .child(h_flex().h(30).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.keysInput).flex_1().h_full().text_size(12).text_color(t.foreground)));
+    } else if (this.stTab === "voice") {
+      body = this.renderVoiceTab(t, heading, note);
     } else if (this.stTab === "mods") {
       body = this.renderModsTab(t, heading, note);
     } else if (this.stTab === "agents") {

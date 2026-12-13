@@ -1,8 +1,9 @@
-// The voice mod's chip and "heard" line, from peerlink's voice.json: node --test tests/
+// The voice mod's chip and "heard" line, from the voice state (herdr voice's, or peerlink's): node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parse, chip, line, focusTarget, settingsTip, RESULT_S } from "../mods/voice/state.js";
 import { readFileSync } from "node:fs";
+import { pickSource, voicedCommand, herdrStatePath, runVoice } from "../mods/voice/source.js";
 
 const on = { on: true, installed: true, helper: "running", paused: false };
 const agentPane = [{ pane: "p1", terminal: "t1", name: null, title: "api", status: "idle" }, { pane: "p2", terminal: "t2", title: "zsh", status: null }];
@@ -13,10 +14,43 @@ test("a broken or missing file reads as Voice off", () => {
   assert.equal(chip(parse(null), null).mode, "off");
 });
 
-test("off and not installed point at peerlink's web UI, and never switch anything on", () => {
+test("off and not installed point at the work settings (peerlink's web UI for its own voice), and never switch anything on", () => {
   assert.equal(chip({ on: false }, null).mode, "off");
-  assert.match(chip({ on: false }, null).tip, /web UI/);
+  assert.match(chip({ on: false }, null).tip, /work settings \(the gear\) › Voice/);
   assert.equal(chip({ on: true, installed: false }, null).mode, "install");
+  assert.match(chip({ on: true, installed: false }, null).tip, /Install the voice helper in the work settings/);
+  assert.match(chip({ on: true, installed: false, source: "peerlink" }, null).tip, /peerlink's web UI/);
+});
+
+test("the mic shows herdr voice when it's on, else peerlink's while that one is on", () => {
+  const off = JSON.stringify({ on: false }), on = JSON.stringify({ on: true });
+  assert.deepEqual(pickSource(on, on), { source: "herdr", text: on });
+  assert.deepEqual(pickSource(off, on), { source: "peerlink", text: on });
+  assert.deepEqual(pickSource("", on), { source: "peerlink", text: on });
+  assert.deepEqual(pickSource(off, off), { source: "herdr", text: off });
+  assert.deepEqual(pickSource("", ""), { source: "herdr", text: "" });
+  assert.deepEqual(pickSource("{broken", ""), { source: "herdr", text: "{broken" });
+});
+
+test("herdr voice's actions run its service, on every system", () => {
+  assert.deepEqual(voicedCommand("/Users/x", false, ["cancel"]), { cmd: "python3", args: ["/Users/x/.herdr-voice/voiced.py", "cancel"] });
+  assert.deepEqual(voicedCommand("C:\\Users\\x", true, ["ensure"]), { cmd: "python", args: ["C:\\Users\\x\\.herdr-voice\\voiced.py", "ensure"] });
+  assert.equal(herdrStatePath("/Users/x", false), "/Users/x/.herdr-voice/voice.json");
+});
+
+test("a failed action says why, from voiced's JSON error", async () => {
+  const notes = [];
+  const h = { exec: async () => ({ code: 1, stdout: '{"error": "Voice is off"}\n', stderr: "" }), readTextFile: async () => "",
+    notify: n => notes.push(n), home: () => "/Users/x", windows: () => false };
+  await runVoice(h, "herdr", ["cancel"]);
+  assert.equal(notes[0].body, "Voice is off");
+  await runVoice(h, "herdr", ["ensure"], { quiet: true });
+  assert.equal(notes.length, 1);
+});
+
+test("the voice and work mods carry the same voice source", () => {
+  assert.equal(readFileSync(new URL("../mods/work/voice-source.js", import.meta.url), "utf8"),
+    readFileSync(new URL("../mods/voice/source.js", import.meta.url), "utf8"));
 });
 
 test("listening names the agent in focus, or says there's none", () => {
