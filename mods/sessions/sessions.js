@@ -5,7 +5,8 @@
 // start a restore was done for is kept as a time, give or take 5 s, so a second copy of the block
 // (or a mod reload) doesn't restore again; pane opening is one helper (openPane). Restore starts again only
 // agents, shells and interactive programs; any other saved command gets a shell in its folder (holdCommands). On Windows, where herdr
-// reports only a terminal's shell, the agent running in it is found in Windows' process list (liveTerminals).
+// reports only a terminal's shell, the agent running in it is found in Windows' process list (liveTerminals),
+// read once per restore; a program restored there starts inside PowerShell (-NoExit), so its pane stays.
 //
 // Save and restore every space, tab and running program, on this computer and
 // on connected machines. AI agents come back with their own "continue last
@@ -20,7 +21,7 @@ import {
 } from "herdr";
 import {
   buildSnapshot, countPrograms, findSpace, findTab, parseEtime, parseSnapshot, POSIX_SHELL,
-  continueRows, holdCommands, restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, withChildAgents, withContinueEdit,
+  continueRows, holdCommands, restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, windowsShell, withChildAgents, withContinueEdit,
 } from "./logic.js";
 
 let busy = null;   // "save" | "restore" while an operation runs
@@ -105,20 +106,27 @@ export async function editContinue(edit) {
   return true;
 }
 
-// herdr's terminals, and on Windows the agents running in their shells (herdr reports only the shell there).
-async function liveTerminals() {
-  const all = terminals();
-  if (!onWindows() || !all.some((t) => t?.pid && !t?.foreground?.argv?.length)) return all;
+// Windows' process list ([{pid, ppid, name, cmd}]), or [] when it can't be read.
+async function processList() {
   try {
     const script = "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{pid=[int]$_.ProcessId;"
       + "ppid=[int]$_.ParentProcessId;name=$_.Name;cmd=$_.CommandLine} } | ConvertTo-Json -Compress";
     const r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15000 });
-    if (r.code !== 0) return all;
+    if (r.code !== 0) return [];
     const list = JSON.parse(String(r.stdout).trim() || "[]");
-    return withChildAgents(all, Array.isArray(list) ? list : [list]);
+    return Array.isArray(list) ? list : [list];
   } catch {
-    return all;
+    return [];
   }
+}
+
+// herdr's terminals, and on Windows the agents running in their shells (herdr reports only the shell there).
+// A restore passes its ctx: the process list is read once per restore, not once per tab.
+async function liveTerminals(ctx = null) {
+  const all = terminals();
+  if (!onWindows() || !all.some((t) => t?.pid && !t?.foreground?.argv?.length)) return all;
+  const list = ctx ? await (ctx.processes ??= processList()) : await processList();
+  return withChildAgents(all, list);
 }
 
 // Seconds since the app started (exec's parent), or null where that can't be told.
@@ -307,7 +315,7 @@ async function restoreTabPanes(spaceId, savedTab, settings, ctx, claimedTabs) {
   ctx.tabIds.set(savedTab.id, tab.id);
   const currentPanes = panesOfTab(tab.id);
   const used = new Set();
-  const all = await liveTerminals();
+  const all = await liveTerminals(ctx);
   const terminalFor = (pane) => all.find((t) => t.address === pane.terminal) ?? null;
   let base = (currentPanes.find((p) => p.focused) ?? currentPanes[0])?.pane ?? null;
   for (let i = 0; i < savedTab.panes.length; i++) {
@@ -448,6 +456,7 @@ export async function restoreSession({ cx, auto = false } = {}) {
     spaces: 0, tabs: 0, panes: 0, skipped: 0, errors: [],
     spaceIds: new Map(), tabIds: new Map(), paneIds: new Map(),
     shells: new Map(), machine: null, shell: null, spaceName: null,
+    processes: null, windows: false, winShell: null,
   };
   try {
     const saved = await readSnapshot();
@@ -464,6 +473,9 @@ export async function restoreSession({ cx, auto = false } = {}) {
     for (const savedSpace of snapshot.spaces) {
       ctx.machine = savedSpace.machine ?? null;
       ctx.shell = await shellForMachine(snapshot, ctx.machine, ctx.shells);
+      // A program restored on this Windows computer starts inside PowerShell, so its pane stays when it exits.
+      ctx.windows = onWindows() && !ctx.machine;
+      if (ctx.windows) ctx.winShell ??= windowsShell(snapshot, terminals());
       ctx.spaceName = savedSpace.name;
       try {
         if (await restoreSpace(savedSpace, settings, ctx, claimed, auto)) changed = true;

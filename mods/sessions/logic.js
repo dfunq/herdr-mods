@@ -241,9 +241,38 @@ export function baseRestoreArgv(saved, settings) {
 
 // `space.new` and `tab.new` already run argv through the machine's login shell;
 // `terminal.open` and `pane.split` do not, so those calls ask for the wrapper.
+// On this Windows computer every restored program (not a bare shell) starts inside PowerShell, on every call.
 export function restoreArgv(saved, settings, ctx, wrap = false) {
   const argv = baseRestoreArgv(saved, settings);
+  if (ctx?.windows) return wrapForPowerShell(argv, ctx.winShell);
   return wrap && ctx?.machine ? wrapForShell(argv, ctx.shell) : argv;
+}
+
+const POWERSHELL = /(^|[\\/])(pwsh|powershell)(\.exe)?$/i;
+
+// The PowerShell a Windows snapshot or herdr's terminals show (pwsh before Windows PowerShell), else powershell.exe.
+export function windowsShell(snapshot, terminals) {
+  const seen = [];
+  for (const space of snapshot?.spaces ?? []) {
+    if (space.machine) continue;
+    for (const tab of space.tabs ?? []) {
+      for (const pane of tab.panes ?? []) seen.push(pane.command, pane.argv?.[0]);
+    }
+  }
+  for (const t of terminals ?? []) {
+    if (String(t?.address ?? "").includes("/")) continue;
+    seen.push(t?.foreground?.name, t?.program?.name);
+  }
+  const shells = seen.filter((name) => typeof name === "string" && POWERSHELL.test(name));
+  return shells.find((name) => /pwsh(\.exe)?$/i.test(name)) ?? shells[0] ?? "powershell.exe";
+}
+
+// A program run as `shell -NoExit -Command & 'prog' 'arg' ...`: the pane keeps its shell when the program exits.
+// A bare shell, or a command already run inside a PowerShell, is left as it is.
+export function wrapForPowerShell(argv, shell) {
+  if (!argv?.length || ANY_SHELL.test(argv[0])) return argv;
+  const quote = (a) => `'${String(a).replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+  return [shell || "powershell.exe", "-NoLogo", "-NoExit", "-Command", `& ${argv.map(quote).join(" ")}`];
 }
 
 export function describePane(pane, terminal, space) {
@@ -526,10 +555,47 @@ export function windowsProgramKey(name) {
   return String(name ?? "").split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, "").toLowerCase();
 }
 
+const SCRIPT_HOSTS = new Set(["node", "bun", "deno"]);
+const agentKey = (name) => {
+  const key = String(name ?? "").toLowerCase();
+  return key !== "agent" && AGENT_KEYS.has(key) ? (LAUNCH[key] ?? key) : null;
+};
+
+// The agent a Windows process is, as {key, argv, launcher}, or null. Three shapes:
+// a native agent (claude.exe), an npm shim run by node (node.exe ...\node_modules\@anthropic-ai\claude-code\cli.js),
+// and the shim's cmd launcher (cmd.exe /d /s /c ""...\npm\claude.cmd" --continue"), whose node child is better.
+export function agentOfProcess(p) {
+  const name = windowsProgramKey(p?.name);
+  const argv = parseWindowsCommandLine(p?.cmd);
+  const native = agentKey(name);
+  if (native) return { key: native, argv: argv.length ? argv : [p.name], launcher: false };
+  if (SCRIPT_HOSTS.has(name)) {
+    for (let i = 1; i < argv.length; i++) {
+      if (argv[i].startsWith("-") || argv[i] === "run") continue;
+      const parts = argv[i].split(/[\\/]/);
+      const at = parts.map((x) => x.toLowerCase()).lastIndexOf("node_modules");
+      const pkg = at === -1 ? null : parts[at + 1]?.startsWith("@") ? parts[at + 2] : parts[at + 1];
+      const file = parts.at(-1).replace(/\.(c|m)?(j|t)s$/i, "");
+      const key = [pkg, pkg?.replace(/-cli$/i, ""), file].map(agentKey).find(Boolean);
+      return key ? { key, argv: [key, ...argv.slice(i + 1)], launcher: false } : null;
+    }
+    return null;
+  }
+  if (name === "cmd") {
+    const m = /([^\\/"\s]+)\.(cmd|bat)"?/i.exec(String(p?.cmd ?? ""));
+    const key = m && agentKey(m[1]);
+    if (!key) return null;
+    const rest = String(p.cmd).slice(m.index + m[0].length).replace(/"\s*$/, "");
+    return { key, argv: [key, ...parseWindowsCommandLine(rest)], launcher: true };
+  }
+  return null;
+}
+
 // herdr on Windows reports a terminal's shell, never the program running in it. Given Windows' process list
 // ([{pid, ppid, name, cmd}]), a terminal with no foreground gets the first agent among its shell's
-// descendants (3 levels: a shell, a launcher, the agent) as its foreground and program. Other terminals
-// are returned unchanged, and so are all of them when processes is empty.
+// descendants (3 levels: a shell, a launcher, the agent) as its foreground and program; under a cmd
+// launcher, the node process it starts is preferred. Other terminals are returned unchanged, and so are
+// all of them when processes is empty.
 export function withChildAgents(terminals, processes) {
   if (!Array.isArray(processes) || !processes.length) return terminals;
   const children = new Map();
@@ -540,9 +606,11 @@ export function withChildAgents(terminals, processes) {
   const findAgent = (pid, depth) => {
     if (depth > 3) return null;
     for (const child of children.get(pid) ?? []) {
-      if (AGENT_KEYS.has(windowsProgramKey(child.name)) && child.name !== "agent") return child;
+      const agent = agentOfProcess(child);
+      if (agent && !agent.launcher) return { ...agent, pid: child.pid };
       const deeper = findAgent(child.pid, depth + 1);
       if (deeper) return deeper;
+      if (agent) return { ...agent, pid: child.pid };
     }
     return null;
   };
@@ -550,12 +618,11 @@ export function withChildAgents(terminals, processes) {
     if (t?.foreground?.argv?.length || !t?.pid) return t;
     const agent = findAgent(t.pid, 1);
     if (!agent) return t;
-    const key = windowsProgramKey(agent.name);
-    const argv = parseWindowsCommandLine(agent.cmd);
+    const { key, argv } = agent;
     return {
       ...t,
       program: { key, name: key, shell: false, agent: true },
-      foreground: { name: key, argv: argv.length ? argv : [agent.name], pid: agent.pid, cwd: t.foreground?.cwd ?? t.cwd },
+      foreground: { name: key, argv, pid: agent.pid, cwd: t.foreground?.cwd ?? t.cwd },
     };
   });
 }
