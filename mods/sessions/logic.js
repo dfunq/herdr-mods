@@ -4,7 +4,7 @@
 // under `node` (tests/sessions.test.mjs). The live lists (spaces, panes, terminals) come in as
 // arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
 // Added: parseEtime (was inline in appAge) and countPrograms; holdCommands (restore starts only agents and
-// interactive programs, never a saved command like a deploy); agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
+// interactive programs, never a saved command like a deploy, nor an argument like vim -c that runs one: argsRun); agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
 // agent in a Windows terminal (where herdr reports only the shell) is saved and matched; parseFlags, continueRows
 // and withContinueEdit, for editing each agent's continue flags in Work settings › Sessions.
 
@@ -318,6 +318,34 @@ export const BARE_ONLY = new Set([
 ]);
 const SHELL_RUNS = /^-(\w*c|command|file|encodedcommand|commandwithargs)$/i;
 
+// Arguments that make an interactive program run something as it starts: vim -c '!make deploy', nvim +'!rm x',
+// less '+!cmd', emacs --eval, kak -e, a man pager. A saved pane with one comes back as a shell (holdCommands).
+// Editors take only file operands and the flags listed; the others take anything but the arguments named.
+// Everything after "--" is a file. sessions.restore_programs entries are the user's own and take any arguments.
+const VI_SAFE = (a) => /^-[RrnNoOpdbMmZyAH]+\d*$/.test(a) || /^--(clean|noplugin|not-a-term)$/.test(a) || /^\+(\d*|\/.*)$/.test(a);
+const PAGER_RUNS = (a) => (a.startsWith("+") && !/^\+(\d+|[FGg])$/.test(a)) || (/^-[^-]/.test(a) && /[oOkTt]/.test(a)) ||
+  (a.startsWith("--") && !/^--(RAW-CONTROL-CHARS|raw-control-chars|quit-if-one-screen|chop-long-lines|no-init|ignore-case|IGNORE-CASE|LINE-NUMBERS|line-numbers|follow-name|mouse|use-color)$/.test(a));
+const ARG_RUNS = {
+  vim: (a) => !VI_SAFE(a), nvim: (a) => !VI_SAFE(a), vi: (a) => !VI_SAFE(a),
+  emacs: (a) => !/^(-nw|--no-window-system|-q|--no-init-file|-Q|--quick|-nsl|--no-site-file|--no-site-lisp|--no-splash|--debug-init|\+\d+(:\d+)?)$/.test(a),
+  less: PAGER_RUNS, more: PAGER_RUNS,
+  man: (a) => /^--./.test(a) || /^-[^-]*[PHC]/.test(a),
+  kak: (a) => /^-[^-]*[eE]/.test(a),
+  ranger: (a) => /^--cmd/.test(a),
+  lf: (a) => /^--?(command|config)/.test(a),
+  nnn: (a) => /^-[^-]*P/.test(a),
+  micro: (a) => /^-plugin$/.test(a),
+  ncdu: (a) => /^-[^-]*o/.test(a),
+};
+// Whether a saved interactive program's arguments include one that runs something (an operand is never one,
+// except that "+..." is an editor or pager command).
+export function argsRun(name, args) {
+  const runs = ARG_RUNS[name];
+  if (!runs) return false;
+  const end = args.indexOf("--");
+  return (end < 0 ? args : args.slice(0, end)).some((a) => (a.startsWith("-") || a.startsWith("+")) && runs(a));
+}
+
 // Where the program a saved argv runs starts: past a "$@" shell wrapper (zsh -lic '"$@"; exec "$0" -i' zsh <program> ...).
 function programStart(argv) {
   return ANY_SHELL.test(argv[0]) && typeof argv[2] === "string" && argv[2].includes('"$@"') ? 4 : 0;
@@ -343,7 +371,8 @@ export function mayRerun(saved, settings) {
   if (ANY_SHELL.test(program)) return args.every((a) => a.startsWith("-") && !SHELL_RUNS.test(a));
   if (BARE_ONLY.has(name)) return args.length === 0;
   const extra = settings?.sessions?.restore_programs;
-  return INTERACTIVE.has(name) || (Array.isArray(extra) && extra.map(baseName).includes(name));
+  if (Array.isArray(extra) && extra.map(baseName).includes(name)) return true;
+  return INTERACTIVE.has(name) && !argsRun(name, args);
 }
 
 // The snapshot Restore works from: a pane whose command mustn't run again becomes a plain shell in its folder
