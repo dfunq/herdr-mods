@@ -3,7 +3,7 @@
 // Modified for herdr-mods: the parts of sessions.js that don't touch the app, moved here so they run
 // under `node` (tests/sessions.test.mjs). The live lists (spaces, panes, terminals) come in as
 // arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
-// Added: parseEtime (was inline in appAge) and countPrograms; parseWindowsCommandLine and withChildAgents, so an
+// Added: parseEtime (was inline in appAge) and countPrograms; agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
 // agent in a Windows terminal (where herdr reports only the shell) is saved and matched.
 
 export const SNAPSHOT_VERSION = 1;
@@ -37,6 +37,23 @@ export const CONTINUE = {
 };
 
 export const AGENT_KEYS = new Set([...Object.keys(CONTINUE), "agent"]);
+
+// The command that starts an agent whose name (as herdr reports it) isn't the command itself.
+export const LAUNCH = { "claude-code": "claude" };
+
+// A shell, on any system: zsh, /bin/bash, pwsh.exe, C:\...\powershell.exe, cmd.exe.
+export const ANY_SHELL = /(^|[\\/])(sh|bash|zsh|dash|ksh|fish|nu|pwsh|powershell|cmd)(\.exe)?$/i;
+const baseName = (a) => String(a ?? "").split(/[\\/]/).pop().replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+
+// The command an agent was started with, or null when what's known is only its terminal's shell (herdr on
+// Windows reports the shell's own command line). A shell that wraps the agent (zsh -lic '"$@"' zsh claude ...)
+// is kept: the agent is named in it.
+export function agentArgv(argv, key) {
+  if (!Array.isArray(argv) || !argv.length) return null;
+  if (!ANY_SHELL.test(argv[0])) return argv;
+  const names = new Set([key, LAUNCH[key]].filter(Boolean).map(baseName));
+  return argv.slice(1).some((a) => names.has(baseName(a))) ? argv : null;
+}
 
 export function stripEmpty(object) {
   const out = {};
@@ -147,13 +164,16 @@ export function wrapForShell(argv, shell) {
 }
 
 export function baseRestoreArgv(saved, settings) {
-  const argv = Array.isArray(saved.argv) && saved.argv.length ? [...saved.argv] : null;
+  let argv = Array.isArray(saved.argv) && saved.argv.length ? [...saved.argv] : null;
   if (!saved.agent) return argv;
   const key = saved.program || saved.app || (argv?.[0] ?? null);
   if (!key) return argv;
+  // A save from before this check may hold the shell's command line for an agent: start the agent by name.
+  argv = agentArgv(argv, key);
+  const command = saved.command && !ANY_SHELL.test(saved.command) ? saved.command : (LAUNCH[key] ?? key);
   const args = continueArgs(settings, key);
-  if (!args.length) return argv;
-  if (!argv) return [saved.command || key, ...args];
+  if (!args.length) return argv ?? [command];
+  if (!argv) return [command, ...args];
   if (alreadyContinues(argv, args)) return argv;
   return [argv[0], ...args, ...argv.slice(1)];
 }
@@ -170,9 +190,11 @@ export function describePane(pane, terminal, space) {
   const wasShell = program.shell === true;
   const argv = wasShell ? null : commandOf(pane, terminal);
   const agent = isAgent(pane, terminal);
+  const key = agentKeyOf(pane, terminal);
+  const kept = agent ? agentArgv(argv, key) : argv;
   return {
-    argv: agent && !argv ? null : argv,
-    command: argv?.[0] ?? terminal?.foreground?.name ?? null,
+    argv: kept,
+    command: kept?.[0] ?? (agent ? (LAUNCH[key] ?? key) : null) ?? terminal?.foreground?.name ?? null,
     agent,
     program: agentKeyOf(pane, terminal),
     app: terminal?.report?.app ?? terminal?.status?.app ?? null,
