@@ -3,7 +3,8 @@
 // Modified for herdr-mods: the parts of sessions.js that don't touch the app, moved here so they run
 // under `node` (tests/sessions.test.mjs). The live lists (spaces, panes, terminals) come in as
 // arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
-// Added: parseEtime (was inline in appAge) and countPrograms; agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
+// Added: parseEtime (was inline in appAge) and countPrograms; holdCommands (restore starts only agents and
+// interactive programs, never a saved command like a deploy); agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
 // agent in a Windows terminal (where herdr reports only the shell) is saved and matched.
 
 export const SNAPSHOT_VERSION = 1;
@@ -251,6 +252,66 @@ export function parseSnapshot(raw) {
   } catch {
     return null;
   }
+}
+
+// Programs Restore starts again besides agents: ones you look at or edit in, which do nothing by running again.
+// settings.json -> sessions.restore_programs adds more ("restore_programs": ["k9s"]).
+export const INTERACTIVE = new Set([
+  "htop", "btop", "top", "atop", "glances", "macmon", "nvtop", "bottom", "btm", "k9s", "lazygit", "lazydocker", "tig",
+  "vim", "nvim", "vi", "nano", "micro", "hx", "helix", "emacs", "kak", "less", "more", "man",
+  "ranger", "yazi", "lf", "nnn", "mc", "ncdu",
+]);
+// Interpreters, database clients and runners: started again only bare (python3, psql), since with arguments
+// they run something (python3 deploy.py, psql -c 'DROP ...', watch kubectl apply, tmux new 'make release').
+export const BARE_ONLY = new Set([
+  "python", "python3", "ipython", "node", "irb", "psql", "mysql", "sqlite3", "redis-cli", "mongosh", "watch", "tmux",
+]);
+const SHELL_RUNS = /^-(\w*c|command|file|encodedcommand|commandwithargs)$/i;
+
+// Where the program a saved argv runs starts: past a "$@" shell wrapper (zsh -lic '"$@"; exec "$0" -i' zsh <program> ...).
+function programStart(argv) {
+  return ANY_SHELL.test(argv[0]) && typeof argv[2] === "string" && argv[2].includes('"$@"') ? 4 : 0;
+}
+
+// The program a saved argv runs, past a "$@" shell wrapper.
+export function programOf(argv) {
+  if (!Array.isArray(argv) || !argv.length) return null;
+  return argv[programStart(argv)] ?? null;
+}
+
+// Whether Restore may start this saved pane's command again: an agent, a plain shell (flags only), an interactive
+// program, or a bare interpreter or client.
+// Anything else (terraform apply, npm run deploy, git push, rm, a script) could do harm by running twice.
+export function mayRerun(saved, settings) {
+  if (saved.agent || !saved.argv?.length) return true;
+  const at = programStart(saved.argv);
+  const program = saved.argv[at];
+  if (!program) return false;
+  const args = saved.argv.slice(at + 1);
+  const name = baseName(program);
+  // A plain shell has flags only: no script (bash deploy.sh, pwsh ./x.ps1) and nothing that runs a command.
+  if (ANY_SHELL.test(program)) return args.every((a) => a.startsWith("-") && !SHELL_RUNS.test(a));
+  if (BARE_ONLY.has(name)) return args.length === 0;
+  const extra = settings?.sessions?.restore_programs;
+  return INTERACTIVE.has(name) || (Array.isArray(extra) && extra.map(baseName).includes(name));
+}
+
+// The snapshot Restore works from: a pane whose command mustn't run again becomes a plain shell in its folder
+// (so matching and restoring twice treat it as one), and is listed in held as "space / tab: command".
+export function holdCommands(snapshot, settings) {
+  const held = [];
+  const spaces = snapshot.spaces.map((space) => ({
+    ...space,
+    tabs: space.tabs.map((tab) => ({
+      ...tab,
+      panes: tab.panes.map((pane) => {
+        if (mayRerun(pane, settings)) return pane;
+        held.push(`${space.name} / ${tab.name}: ${pane.argv.join(" ").slice(0, 120)}`);
+        return { ...pane, argv: null, command: null, agent: false, program: "shell", app: null };
+      }),
+    })),
+  }));
+  return { snapshot: { ...snapshot, spaces }, held };
 }
 
 export function countPrograms(snapshot) {
