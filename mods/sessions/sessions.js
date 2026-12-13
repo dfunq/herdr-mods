@@ -3,7 +3,8 @@
 // Modified for herdr-mods: the pure parts moved to logic.js; this file keeps what talks to the app.
 // Changed: the app's age on Windows comes from PowerShell (theirs skipped auto-restore there); the
 // start a restore was done for is kept as a time, give or take 5 s, so a second copy of the block
-// (or a mod reload) doesn't restore again; pane opening is one helper (openPane).
+// (or a mod reload) doesn't restore again; pane opening is one helper (openPane). On Windows, where herdr
+// reports only a terminal's shell, the agent running in it is found in Windows' process list (liveTerminals).
 //
 // Save and restore every space, tab and running program, on this computer and
 // on connected machines. AI agents come back with their own "continue last
@@ -18,7 +19,7 @@ import {
 } from "herdr";
 import {
   buildSnapshot, countPrograms, findSpace, findTab, parseEtime, parseSnapshot, POSIX_SHELL,
-  restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty,
+  restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, withChildAgents,
 } from "./logic.js";
 
 let busy = null;   // "save" | "restore" while an operation runs
@@ -71,6 +72,22 @@ export async function setAutoRestore(on) {
   }
   notify({ title: "Couldn't change auto-restore", body: "settings.json could not be written.", level: "error" });
   return false;
+}
+
+// herdr's terminals, and on Windows the agents running in their shells (herdr reports only the shell there).
+async function liveTerminals() {
+  const all = terminals();
+  if (!onWindows() || !all.some((t) => t?.pid && !t?.foreground?.argv?.length)) return all;
+  try {
+    const script = "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{pid=[int]$_.ProcessId;"
+      + "ppid=[int]$_.ParentProcessId;name=$_.Name;cmd=$_.CommandLine} } | ConvertTo-Json -Compress";
+    const r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15000 });
+    if (r.code !== 0) return all;
+    const list = JSON.parse(String(r.stdout).trim() || "[]");
+    return withChildAgents(all, Array.isArray(list) ? list : [list]);
+  } catch {
+    return all;
+  }
 }
 
 // Seconds since the app started (exec's parent), or null where that can't be told.
@@ -158,7 +175,7 @@ export async function saveSession(cx) {
   setShared("sessions.busy", "save");
   cx?.notify();
   try {
-    const snapshot = buildSnapshot({ spaces: spaces(), panes: panes(), terminals: terminals(), now: Date.now() });
+    const snapshot = buildSnapshot({ spaces: spaces(), panes: panes(), terminals: await liveTerminals(), now: Date.now() });
     if (!snapshot.spaces.length) throw new Error("There are no spaces with running programs to save.");
     const text = JSON.stringify(snapshot, null, 2) + "\n";
     for (let attempt = 0; ; attempt++) {
@@ -259,7 +276,7 @@ async function restoreTabPanes(spaceId, savedTab, settings, ctx, claimedTabs) {
   ctx.tabIds.set(savedTab.id, tab.id);
   const currentPanes = panesOfTab(tab.id);
   const used = new Set();
-  const all = terminals();
+  const all = await liveTerminals();
   const terminalFor = (pane) => all.find((t) => t.address === pane.terminal) ?? null;
   let base = (currentPanes.find((p) => p.focused) ?? currentPanes[0])?.pane ?? null;
   for (let i = 0; i < savedTab.panes.length; i++) {
