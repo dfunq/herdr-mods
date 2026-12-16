@@ -53,6 +53,21 @@ import urllib.request
 import wave
 import zipfile
 
+if os.name == "nt" and not getattr(subprocess.Popen, "_windowless", False):
+    # The helper runs with no console (voiced starts it windowless): each console program it starts (whisper-cli,
+    # pip, py) would get a window of its own, flashing or left open on screen. Start them windowless, unless the
+    # caller asked for a detached process or a console of its own.
+    _popen_init = subprocess.Popen.__init__
+
+    def _windowless_init(self, *args, **kwargs):
+        flags = kwargs.get("creationflags", 0)
+        if not flags & (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_CONSOLE):
+            kwargs["creationflags"] = flags | subprocess.CREATE_NO_WINDOW
+        _popen_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _windowless_init
+    subprocess.Popen._windowless = True
+
 RATE = 16000
 PAUSE_MS = 1200  # this much quiet ends a sentence: short pauses inside one stay in it
 CHUNK = 512  # silero's window at 16 kHz: 32 ms

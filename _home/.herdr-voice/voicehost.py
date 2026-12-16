@@ -12,6 +12,21 @@ import subprocess
 import threading
 import time
 
+if os.name == "nt" and not getattr(subprocess.Popen, "_windowless", False):
+    # The voice service runs detached, with no console: each console program it starts (hc, the helper's python,
+    # whisper-cli, pip) would get a window of its own, flashing or left open on screen. Start them windowless, unless
+    # the caller asked for a detached process or a console of its own.
+    _popen_init = subprocess.Popen.__init__
+
+    def _windowless_init(self, *args, **kwargs):
+        flags = kwargs.get("creationflags", 0)
+        if not flags & (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_CONSOLE):
+            kwargs["creationflags"] = flags | subprocess.CREATE_NO_WINDOW
+        _popen_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _windowless_init
+    subprocess.Popen._windowless = True
+
 _here = os.path.dirname(os.path.abspath(__file__))
 HOME = os.environ.get("HERDR_VOICE_HOME") or os.path.join(os.path.expanduser("~"), ".herdr-voice")
 CONFIG = os.path.join(HOME, "config.json")
