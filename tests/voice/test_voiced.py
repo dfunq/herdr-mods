@@ -236,5 +236,35 @@ class ServiceTest(Scratch):
         self.assertEqual(second["code"], voiced.code_stamp())
 
 
+class QuickActionTest(unittest.TestCase):
+    """cancel, pause and resume go straight to the service in service.json: a cancel has to land inside the send
+    delay, and ensure's check that the service runs starts PowerShell on Windows."""
+    def run_main(self, what, svc, answer):
+        calls = []
+        def call(s, method, path, body=None, timeout=15):
+            calls.append((method, path, body))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(voiced, "read_service", return_value=svc), mock.patch.object(voiced, "call", call), \
+                mock.patch.object(voiced, "ensure", return_value=None) as ensure, mock.patch("sys.stdout", io.StringIO()):
+            code = voiced.main([what])
+        return code, calls, ensure.called
+
+    def test_cancel_skips_the_liveness_check(self):
+        code, calls, ensured = self.run_main("cancel", {"port": 1, "token": "t", "pid": 9}, (200, {"cancelled": True}))
+        self.assertEqual((code, ensured), (0, False))
+        self.assertEqual(calls, [("POST", "/cancel", {"how": "key"})])
+
+    def test_pause_and_resume_go_straight_too(self):
+        self.assertEqual(self.run_main("pause", {"port": 1, "token": "t"}, (200, {}))[1:], ([("POST", "/pause", {"paused": True})], False))
+        self.assertEqual(self.run_main("resume", {"port": 1, "token": "t"}, (200, {}))[1:], ([("POST", "/pause", {"paused": False})], False))
+
+    def test_no_service_or_a_stale_one_falls_back_to_ensure(self):
+        self.assertTrue(self.run_main("cancel", {"port": 1, "token": "t"}, ConnectionRefusedError())[2])
+        self.assertTrue(self.run_main("cancel", {"port": 1, "token": "old"}, (403, {"error": "no token"}))[2])
+        self.assertTrue(self.run_main("cancel", None, (200, {}))[2])
+
+
 if __name__ == "__main__":
     unittest.main()

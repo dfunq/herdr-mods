@@ -257,6 +257,18 @@ def main(argv=None):
     if what not in routes:
         sys.exit(__doc__)
     method, path, body, force = routes[what]
+    if what in ("cancel", "pause", "resume"):
+        # Straight to the service in service.json: a cancel has to land inside the send delay, and ensure's check
+        # that the service runs starts PowerShell on Windows, which takes longer than that.
+        svc = read_service()
+        if svc:
+            try:
+                code, out = call(svc, method, path, body, timeout=5)
+                if code != 403:
+                    print(json.dumps(out))
+                    return 0 if code < 400 else 1
+            except OSError:
+                pass  # not running: ensure below says so
     svc = ensure(force=force)
     if not svc:
         if what == "status":

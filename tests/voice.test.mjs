@@ -48,6 +48,32 @@ test("a failed action says why, from voiced's JSON error", async () => {
   assert.equal(notes.length, 1);
 });
 
+test("cancel, pause and resume post straight to the running service, without starting python", async () => {
+  const posts = [], execs = [];
+  const h = { exec: async (...a) => { execs.push(a); return { code: 0, stdout: "{}", stderr: "" }; },
+    readTextFile: async p => (p === "C:\\Users\\x\\.herdr-voice\\service.json" ? '{"port": 5123, "token": "tok", "pid": 1}' : ""),
+    notify: () => {}, home: () => "C:\\Users\\x", windows: () => true,
+    fetch: async (url, init) => { posts.push([url, init.headers.Authorization, JSON.parse(init.body)]); return { status: 200, json: async () => ({ ok: true }) }; } };
+  const r = await runVoice(h, "herdr", ["cancel"]);
+  assert.equal(r.code, 0);
+  await runVoice(h, "herdr", ["resume"]);
+  assert.deepEqual(posts, [["http://127.0.0.1:5123/api/voice/cancel", "Bearer tok", { how: "click" }],
+                           ["http://127.0.0.1:5123/api/voice/pause", "Bearer tok", { paused: false }]]);
+  assert.equal(execs.length, 0);
+  await runVoice(h, "herdr", ["ensure"], { quiet: true });
+  assert.equal(execs.length, 1);
+});
+
+test("with no service to reach, or an old token, the action goes through voiced.py", async () => {
+  for (const fetch of [async () => { throw new Error("refused"); }, async () => ({ status: 403, json: async () => ({}) })]) {
+    const execs = [];
+    const h = { exec: async (...a) => { execs.push(a); return { code: 0, stdout: "{}", stderr: "" }; },
+      readTextFile: async () => '{"port": 5123, "token": "tok"}', notify: () => {}, home: () => "/Users/x", windows: () => false, fetch };
+    await runVoice(h, "herdr", ["cancel"]);
+    assert.deepEqual(execs[0].slice(0, 2), ["python3", ["/Users/x/.herdr-voice/voiced.py", "cancel"]]);
+  }
+});
+
 test("the voice and work mods carry the same voice source", () => {
   assert.equal(readFileSync(new URL("../mods/work/voice-source.js", import.meta.url), "utf8"),
     readFileSync(new URL("../mods/voice/source.js", import.meta.url), "utf8"));
