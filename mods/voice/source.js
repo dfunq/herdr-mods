@@ -27,13 +27,43 @@ export function voicedCommand(home, windows, args) {
   return { cmd: windows ? "python" : "python3", args: [`${home}${s}.herdr-voice${s}voiced.py`, ...args] };
 }
 
+export const herdrServicePath = (home, windows) => `${home}${sepOf(windows)}.herdr-voice${sepOf(windows)}service.json`;
+
+// The actions that go straight to a running service: a cancel has to land inside the send delay (2 s), and starting
+// python to send it is too slow on Windows, where voiced.py's check that the service runs starts PowerShell.
+const DIRECT = { cancel: ["/cancel", { how: "click" }], pause: ["/pause", { paused: true }],
+                 resume: ["/pause", { paused: false }] };
+
+// Posts the action to the service named in service.json (127.0.0.1, its token). The result like exec's, or null when
+// there's no service to reach, so the caller falls back to voiced.py (which starts one when it should).
+export async function postVoice(h, what) {
+  const route = DIRECT[what], fetchFn = h.fetch || globalThis.fetch;
+  if (!route || typeof fetchFn !== "function") return null;
+  try {
+    const svc = JSON.parse((await h.readTextFile(herdrServicePath(h.home(), h.windows()))) || "{}");
+    if (!svc?.port || !svc?.token) return null;
+    const r = await fetchFn(`http://127.0.0.1:${Number(svc.port)}/api/voice${route[0]}`, { method: "POST",
+      headers: { Authorization: `Bearer ${svc.token}`, "Content-Type": "application/json" }, body: JSON.stringify(route[1]) });
+    if (r.status === 403) return null; // an old service.json: voiced.py finds the running one
+    let out = {};
+    try { out = await r.json(); } catch {}
+    return { code: r.status < 400 ? 0 : 1, stdout: JSON.stringify(out), stderr: "" };
+  } catch { return null; }
+}
+
 // Runs a voice action (cancel, pause, resume, ensure...) on the source shown. h: {exec, readTextFile, notify, home,
-// windows}. Says so in a notification when it fails, unless quiet.
+// windows, fetch?}. Says so in a notification when it fails, unless quiet.
 export async function runVoice(h, source, args, { quiet = false, timeout = 30000 } = {}) {
   if (source === PEERLINK) return runPeerlink(h, ["voice", ...args], { timeout, quiet, title: "Voice" });
+  const direct = args.length === 1 ? await postVoice(h, args[0]) : null;
+  if (direct) return report(h, direct, quiet);
   const { cmd, args: argv } = voicedCommand(h.home(), h.windows(), args);
   let r;
   try { r = await h.exec(cmd, argv, { timeout }); } catch (e) { r = { code: -1, stdout: "", stderr: "", error: String(e?.message || e) }; }
+  return report(h, r, quiet);
+}
+
+function report(h, r, quiet) {
   if (r.code !== 0 && !quiet) {
     let why = "";
     try { why = JSON.parse(String(r.stdout || "").trim().split(/\r?\n/).pop() || "{}").error || ""; } catch {}
