@@ -37,13 +37,15 @@ export default class Voice extends View {
     this.source = "herdr";
     this.shown = null; // the chip: whether it last showed the line block
     if (checking()) return;
+    cx.spawn(async (cx) => { herdr.sleep = ms => cx.sleep(ms); }); // postVoice's timeout: herdr-app has no setTimeout
     this.read(cx);
-    // The palette's Voice commands (and any key bound to voice.cancel or voice.toggle) reach the chip.
+    // The palette's Voice commands (and any key bound to voice.cancel, voice.toggle or voice.listen) reach the chip.
     if (!this.isLine) cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         if (c === "cancel") this.act("cancel");
         else if (c === "toggle") this.act(this.v.paused ? "resume" : "pause");
+        else if (c === "listen") this.act("listen");
         cx.notify();
       }
     });

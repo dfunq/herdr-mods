@@ -29,10 +29,17 @@ const secs = (x, d) => `${Number.isFinite(Number(x)) ? Number(x) : d}s`;
 // Where Voice is set up: the work settings, or peerlink's web UI while peerlink's own voice is the one shown.
 export const where = v => (v && v.source === "peerlink" ? "peerlink's web UI, Settings › Voice" : "the work settings (the gear) › Voice");
 
+// How to be heard: with the wake word on (herdr voice's default), only what follows it is sent.
+export function wakeTip(v) {
+  v = v || {};
+  if (v.trigger !== "wake") return "";
+  return `Start with “${v.wake || "herdr"}” (or press the listen key, ctrl-shift-h): anything else the mic hears, a TV or a call, isn't sent. `;
+}
+
 export function settingsTip(v) {
   v = v || {};
   const wait = Number(v.send_delay ?? 2);
-  return `Mic: ${v.device || v.input || "system default"} · ${wait > 0 ? `sends after ${secs(wait, 2)}` : "sends at once"} · a ${secs(v.pause, 1.2)} pause ends a sentence. Right-click for the Voice settings.`;
+  return `${wakeTip(v)}Mic: ${v.device || v.input || "system default"} · ${wait > 0 ? `sends after ${secs(wait, 2)}` : "sends at once"} · a ${secs(v.pause, 1.2)} pause ends a sentence. Right-click for the Voice settings.`;
 }
 
 // The chip: {mode, label, icon, pulse, tip}. mode is off, install, paused, error, warn, hearing, pending, queued,
@@ -83,5 +90,9 @@ export function line(v, now) {
     return { id, kind: "ok", cancels: false, text: `sent to ${last.to}: “${last.text}”` };
   }
   if (v.warning && !v.paused) return { id: `w${v.warning}`, kind: "warn", cancels: false, text: `${v.warning}` };
+  const awake = Math.ceil((Number(v.awake_until) || 0) - now);
+  if (v.trigger === "wake" && awake > 0 && !v.paused)
+    return { id: `a${v.awake_until}`, kind: "muted", cancels: false,
+             text: `listening · ${awake}s · what you say now goes to the tab in focus without “${v.wake || "herdr"}”` };
   return null;
 }

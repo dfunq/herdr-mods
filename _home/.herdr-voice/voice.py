@@ -21,6 +21,12 @@ starts and ends and turns it into text; this decides where it goes and sends it:
 - An agent waiting on a dialog or permission prompt (blocked), or one whose status hc can't give, is never typed
   into: typed text or Enter could answer the dialog. The text waits, "queued for" it, up to an hour, and goes once
   the agent is idle, working or done.
+- Only speech meant for herdr is sent (voice_trigger "wake", the default): an utterance that starts with the wake
+  word (voice_wake, "herdr"; "hey herdr" too) opens a short window (voice_follow seconds, 8 by default) in which more
+  speech goes without it, and the work.voice-listen key (`voiced.py listen`) opens that window too. Anything else the
+  microphone hears, a TV or a call in the room, is dropped unsent. Each utterance sent in the window extends it, never
+  past AWAKE_MAX_S from the wake. voice_trigger "always" sends everything heard, as before. Either way the lines
+  whisper makes up from noise ("Thank you.", "Thanks for watching!") are dropped.
 - It waits voice_send_delay seconds first (2 by default; 0 sends at once): saying "cancel", clicking the chip or the
   line in the herdr app, or its cancel key (`voiced.py cancel`), drops it. More speech to the same tab in that
   time joins it and restarts the wait, and so does an utterance to that tab that has started but isn't text yet.
@@ -62,6 +68,19 @@ REFUSED = "refused"  # send()'s answer when hc's --if idle found the agent no lo
 AGENT_PROGRAMS = ("claude-code", "claude", "cursor", "cursor-agent")  # hc's `agent` for a terminal that takes text
 NO_AGENT = "no agent here"
 CANCEL_WORDS = ("cancel", "cancel that", "cancel it", "cancel this", "never mind", "nevermind", "scratch that")
+# The wake word: an utterance that starts with it is for herdr. whisper doesn't know "herdr", so it writes what it
+# sounds like; these are the spellings it gives. A wake word set in the settings is matched as written.
+WAKE = "herdr"
+WAKE_SOUNDALIKES = {"herdr": ("herdr", "herder", "herders", "hurder", "hurdur", "herdur", "herter", "herda", "herdar",
+                              "herdor", "her dr", "her der", "herd er", "hurd er")}
+WAKE_LEAD = ("hey", "hi", "ok", "okay", "yo")  # "hey herdr, ..." is a wake too
+FOLLOW_S = 8.0  # the default voice_follow: after the wake, more speech goes without it for this long
+AWAKE_MAX_S = 60.0  # follow-ups extend the window, but never past this from the wake: a TV left talking can't keep it
+# What whisper writes for noise, music or a room with no one speaking: never sent, whatever the trigger.
+HALLUCINATIONS = {"thank you", "thank you very much", "thanks", "thanks for watching", "thank you for watching",
+                  "thanks for watching and see you next time", "thank you so much for watching", "please subscribe",
+                  "like and subscribe", "subscribe to my channel", "please like and subscribe", "you", "bye",
+                  "the end", "music", "applause", "laughter", "silence", "subtitles by the amara org community"}
 RESTART_MAX_S = 60
 MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the oldest are forgotten
 
@@ -77,6 +96,7 @@ _fails = [0]
 _next_start = [0.0]
 _seq = [0]
 _started = [False]
+_awake = {"until": 0.0, "since": 0.0}  # the window after a wake word (or the listen key): when it ends, when it opened
 _device = [None]  # (input, pause, model) the running helper was started with; input "" is the system default
 _fetching = [None]  # the model being fetched for a switch, or None
 _machine = []
@@ -158,6 +178,96 @@ def pause_s():
         return 1.2
 
 
+def trigger():
+    """"wake" (only speech that starts with the wake word, and what follows it) or "always" (everything heard)."""
+    return "always" if str(pl.config.get("voice_trigger") or "") == "always" else "wake"
+
+
+def wake_word():
+    return " ".join(str(pl.config.get("voice_wake") or WAKE).lower().split()) or WAKE
+
+
+def follow_s():
+    try:
+        return max(0.0, min(60.0, float(pl.config.get("voice_follow", FOLLOW_S))))
+    except (TypeError, ValueError):
+        return FOLLOW_S
+
+
+def _norm(word):
+    return re.sub(r"[^a-z0-9']+", "", word.lower())
+
+
+def strip_wake(text, word=None):
+    """(True, the rest) when text starts with the wake word ("herdr, run the tests" -> "run the tests"), or after
+    "hey" or "ok"; else (False, text)."""
+    word = word or wake_word()
+    phrases = {" ".join(_norm(w) for w in p.split()) for p in (word, *WAKE_SOUNDALIKES.get(word, ()))}
+    words = (text or "").split()
+    start = 0
+    while start < len(words) - 1 and _norm(words[start]) in WAKE_LEAD:
+        start += 1
+    for n in (3, 2, 1):  # the longest match first: "her der" before "her"
+        got = [_norm(w) for w in words[start:start + n]]
+        if len(got) == n and all(got) and (" ".join(got) in phrases or "".join(got) in phrases):
+            rest = " ".join(words[start + n:]).lstrip(" ,.;:!?-")
+            return True, rest
+    return False, text
+
+
+def is_hallucination(text):
+    return " ".join(_norm(w) for w in (text or "").split() if _norm(w)) in HALLUCINATIONS
+
+
+def awake(now=None):
+    """Seconds left in the window after a wake word, 0 when it's closed."""
+    return max(0.0, _awake["until"] - (now if now is not None else time.time()))
+
+
+def wake(now=None, follow=False):
+    """Open the window (a wake word, the listen key) or, for a follow-up heard in it, extend it up to AWAKE_MAX_S."""
+    now = now if now is not None else time.time()
+    with _lock:
+        if not follow:
+            _awake["since"] = now
+        _awake["until"] = min(now + max(follow_s(), 0.0), _awake["since"] + AWAKE_MAX_S)
+    publish()
+
+
+def sleep_now():
+    with _lock:
+        _awake["until"] = 0.0
+    publish()
+
+
+def listen():
+    """The listen key: what's said in the next voice_follow seconds goes without the wake word."""
+    if not pl.config.get("voice") or pl.config.get("voice_paused"):
+        return False
+    with _lock:
+        _awake["since"] = time.time()
+        _awake["until"] = _awake["since"] + max(follow_s(), 3.0)
+    pl.log("voice", "listening without the wake word for", f"{max(follow_s(), 3.0):g}s (the listen key)")
+    publish()
+    return True
+
+
+def for_herdr(text):
+    """The part of an utterance to act on, or None when it isn't for herdr: no wake word and the window is closed."""
+    if trigger() == "always":
+        return text
+    now = time.time()
+    woke, rest = strip_wake(text)
+    if woke:
+        wake(now)
+        return rest
+    if awake(now) > 0:
+        wake(now, follow=True)
+        return text
+    pl.log("voice", "not sent: no wake word (", len(text.split()), "words heard )")
+    return None
+
+
 def helper_args():
     return wanted_input(), pause_s(), wanted_model()
 
@@ -202,6 +312,8 @@ def snapshot():
             "fetch": dict(state["fetch"]) if state["fetch"] else None,
             "whisper_cli": state["whisper_cli"], "backend": state["backend"], "backend_why": state["backend_why"],
             "gpu_build": gpu_build(),
+            "trigger": trigger(), "wake": wake_word(), "follow": follow_s(),
+            "awake_until": _awake["until"] if _awake["until"] > time.time() else None,
         }
 
 
@@ -332,6 +444,20 @@ def heard(text, target):
     text = " ".join((text or "").split())
     if not text:
         publish()
+        return None
+    if is_cancel(text):
+        cancel("said")
+        return None
+    if is_hallucination(text):
+        pl.log("voice", "not sent: whisper's line for noise")
+        publish()
+        return None
+    text = for_herdr(text)
+    if text is None:
+        publish()
+        return None
+    text = " ".join(text.split())
+    if not text:  # the wake word alone: the window is open, nothing to send yet
         return None
     if is_cancel(text):
         cancel("said")
@@ -1097,21 +1223,29 @@ def devices():
 
 SETTINGS = {"voice_input": lambda v: str(v or "").strip()[:200],
             "voice_send_delay": lambda v: max(0.0, min(10.0, float(v))),
-            "voice_pause": lambda v: max(0.6, min(3.0, float(v)))}
+            "voice_pause": lambda v: max(0.6, min(3.0, float(v))),
+            "voice_trigger": lambda v: "always" if str(v) == "always" else "wake",
+            "voice_wake": lambda v: " ".join(str(v or "").lower().split())[:40] or WAKE,
+            "voice_follow": lambda v: max(0.0, min(60.0, float(v)))}
 
 
 def route(rest, method, body, owner):
     """voiced's routes: (code, body). owner is True for the settings window's commands (Voice on or off, the helper's
-    install, the model, the input and waits); everyone else gets status, cancel, pause and resume."""
+    install, the model, the input and waits); everyone else gets status, cancel, listen, pause and resume."""
     if rest == [] and method == "GET":
         return 200, snapshot()
     if rest == ["cancel"] and method == "POST":
         return 200, {"ok": True, "cancelled": cancel(str(body.get("how") or "click")[:20])}
+    if rest == ["listen"] and method == "POST":
+        ok = listen()
+        return 200, dict(snapshot(), listening=ok)
     if rest == ["pause"] and method == "POST":
         paused = bool(body.get("paused", True))
         with pl.lock:
             pl.config["voice_paused"] = paused
             pl.save_config()
+        if paused:
+            sleep_now()
         applied()
         return 200, snapshot()
     if rest == ["devices"] and method == "GET":

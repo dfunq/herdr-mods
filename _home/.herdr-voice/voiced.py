@@ -5,11 +5,13 @@ and answers the herdr app's mic and settings. Standard library only; the helper 
     voiced.py ensure            start the service if Voice is on and it isn't running (the work mod runs this)
     voiced.py status            the state, as JSON (also in ~/.herdr-voice/voice.json, which the mic reads)
     voiced.py cancel            drop what's waiting to be sent
+    voiced.py listen            take what's said in the next few seconds without the wake word (the listen key)
     voiced.py pause | resume    the microphone
     voiced.py on | off          Voice itself (the work settings > Voice)
     voiced.py install           make the helper's venv and fetch its models (the settings' Install button)
     voiced.py model NAME        switch the speech model
-    voiced.py settings JSON     {"voice_input", "voice_send_delay", "voice_pause"}
+    voiced.py settings JSON     {"voice_input", "voice_send_delay", "voice_pause", "voice_trigger", "voice_wake",
+                                 "voice_follow"}
     voiced.py devices           the microphones there are
     voiced.py hook install      add the [voice] guard to Claude Code's settings (voice_hook.py)
     voiced.py stop              end the service
@@ -243,7 +245,7 @@ def main(argv=None):
         print(json.dumps({"ok": True}))
         return 0
     routes = {"status": ("GET", "", None, False), "devices": ("GET", "/devices", None, True),
-              "cancel": ("POST", "/cancel", {"how": "key"}, False),
+              "cancel": ("POST", "/cancel", {"how": "key"}, False), "listen": ("POST", "/listen", {}, False),
               "pause": ("POST", "/pause", {"paused": True}, False), "resume": ("POST", "/pause", {"paused": False}, False),
               "on": ("POST", "/on", {"on": True}, True), "off": ("POST", "/on", {"on": False}, False),
               "install": ("POST", "/install", {}, True)}
@@ -257,7 +259,7 @@ def main(argv=None):
     if what not in routes:
         sys.exit(__doc__)
     method, path, body, force = routes[what]
-    if what in ("cancel", "pause", "resume"):
+    if what in ("cancel", "listen", "pause", "resume"):
         # Straight to the service in service.json: a cancel has to land inside the send delay, and ensure's check
         # that the service runs starts PowerShell on Windows, which takes longer than that.
         svc = read_service()
