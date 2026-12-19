@@ -6,7 +6,7 @@ import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeO
 import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
 import { listAgents, parseAgentNames, parseTreeNames } from "./agents.js";
-import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResult, resultLines, checkLines, named, voiceStatus, modelLabel, voiceTimings } from "./settings.js";
+import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResult, resultLines, checkLines, named, voiceStatus, modelLabel, voiceTimings, wakeSwitch } from "./settings.js";
 import { runVoice } from "./voice-source.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
@@ -707,14 +707,12 @@ export function installGithub(P) {
         ? "On: Claude Code is told, with each [voice] prompt, that it was dictated by whoever is near the microphone, so it's a request and never your approval."
         : "Added to Claude Code's settings when you switch Voice on: with each [voice] prompt, Claude is told it was dictated and is never your approval."));
     // The wake word: only speech that starts with it (or follows it, or the listen key) is sent.
-    const wake = v.trigger !== "always", word = v.wake || "herdr";
+    const ws = wakeSwitch(v);
     body = body.child(heading("WAKE WORD"))
-      .child(row("v-wake", `Only after “${word}”`, wake
-          ? `On: start with “${word}, …” or press ctrl-shift-h (Voice: listen now). For ${v.follow ?? 8}s after, more speech goes without it. A TV or a call in the room isn't sent.`
-          : "Off: everything the microphone hears is sent, a TV in the room included.",
-        div().id("tg-wake").w(36).h(20).flex_none().rounded(10).p(2).bg(wake ? t.accent : t.input)
-          .on_click((_e, cx) => this.voiceDo(cx, ["settings", JSON.stringify({ voice_trigger: wake ? "always" : "wake" })]))
-          .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(wake, el => el.ml(16)))));
+      .child(row("v-wake", ws.label, ws.sub,
+        div().id("tg-wake").w(36).h(20).flex_none().rounded(10).p(2).bg(ws.on ? t.accent : t.input)
+          .on_click((_e, cx) => this.voiceDo(cx, ["settings", JSON.stringify(ws.flip)]))
+          .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(ws.on, el => el.ml(16)))));
     // Microphone
     const devs = this.vDevices;
     body = body.child(heading("MICROPHONE"))

@@ -87,7 +87,7 @@ test("the check couldn't tell: it says why", () => {
   assert.deepEqual(checkLines(null, { code: -1, error: "spawn python3 ENOENT" }).lines, ["Couldn't check for updates: spawn python3 ENOENT"]);
 });
 
-import { voiceStatus, modelLabel, voiceTimings } from "../mods/work/settings.js";
+import { voiceStatus, modelLabel, voiceTimings, wakeSwitch } from "../mods/work/settings.js";
 
 test("the Voice tab says where the helper is", () => {
   assert.equal(voiceStatus({}).state, "off");
@@ -108,4 +108,18 @@ test("models and timings as the Voice tab shows and checks them", () => {
   assert.match(voiceTimings("11", "1").error, /0 to 10/);
   assert.match(voiceTimings("1", "0.2").error, /0.6 to 3/);
   assert.match(voiceTimings("soon", "1").error, /0 to 10/);
+});
+
+test("the Voice tab's wake-word switch is on by default and flips the trigger", () => {
+  const on = wakeSwitch({ trigger: "wake", wake: "herdr", follow: 8 });
+  assert.equal(on.on, true);
+  assert.equal(on.label, "Need the wake word “herdr”");
+  assert.match(on.sub, /^On: start with “herdr, …” or press ctrl-shift-h/);
+  assert.deepEqual(on.flip, { voice_trigger: "always" });
+  const off = wakeSwitch({ trigger: "always", wake: "herdr" });
+  assert.equal(off.on, false);
+  assert.match(off.sub, /^Off: everything the microphone hears is sent/);
+  assert.deepEqual(off.flip, { voice_trigger: "wake" });
+  assert.equal(wakeSwitch({}).on, true); // no trigger reported yet: shown on, the service's default
+  assert.equal(wakeSwitch({ wake: "computer" }).label, "Need the wake word “computer”");
 });

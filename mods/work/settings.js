@@ -112,6 +112,17 @@ export function voiceStatus(v) {
   return { state: "starting", text: "Starting the microphone…", busy: true };
 }
 
+// The Voice tab's wake-word switch: {on, label, sub, flip}. On unless the service says "always" (an older service
+// that has no wake word sends no trigger, and shows as on: the switch then sets it). flip is the settings change.
+export function wakeSwitch(v) {
+  v = v || {};
+  const on = v.trigger !== "always", word = v.wake || "herdr";
+  return { on, label: `Need the wake word “${word}”`,
+    sub: on ? `On: start with “${word}, …” or press ctrl-shift-h (Voice: listen now). For ${v.follow ?? 8}s after, more speech goes without it. A TV or a call in the room isn't sent.`
+            : "Off: everything the microphone hears is sent, a TV in the room included (whisper's lines for noise still aren't).",
+    flip: { voice_trigger: on ? "always" : "wake" } };
+}
+
 // A model as the Voice tab lists it: "small.en · 488 MB · more accurate, a little slower".
 export const modelLabel = m => [m.name, m.mb ? `${m.mb} MB` : "", m.about || ""].filter(Boolean).join(" · ");
 
