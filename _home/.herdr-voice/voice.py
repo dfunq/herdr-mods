@@ -84,7 +84,7 @@ HALLUCINATIONS = {"thank you", "thank you very much", "thanks", "thanks for watc
                   "like and subscribe", "subscribe to my channel", "please like and subscribe", "you", "bye",
                   "the end", "music", "applause", "laughter", "silence", "subtitles by the amara org community"}
 # The ones a person might say on purpose: let through while the window after the wake word is open.
-SAYABLE = {"thank you", "thank you very much", "thanks", "you", "bye"}
+SAYABLE = {"thank you", "thank you very much", "thanks", "bye"}  # never a lone "you": whisper's most common noise line
 HOLD_MAX_S = 30.0  # the longest a due send waits for speech to its tab that hasn't become text yet
 RESTART_MAX_S = 60
 MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the oldest are forgotten

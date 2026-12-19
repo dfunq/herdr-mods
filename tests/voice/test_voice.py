@@ -636,14 +636,14 @@ class WakeTest(unittest.TestCase):
 
     def test_thanks_or_bye_inside_the_window_is_sent(self):
         self.heard_now("herdr run the tests")
-        for said in ("Thanks.", "bye", "you"):
+        for said in ("Thanks.", "bye"):
             self.heard_now(said)
-        self.assertEqual([a[-1] for a in self.wait_send(4)],
-                         ["[voice] run the tests", "[voice] Thanks.", "[voice] bye", "[voice] you"])
+        self.assertEqual([a[-1] for a in self.wait_send(3)],
+                         ["[voice] run the tests", "[voice] Thanks.", "[voice] bye"])
 
     def test_whispers_made_up_lines_stay_dropped_inside_the_window(self):
         self.heard_now("herdr run the tests")
-        for noise in ("Thanks for watching!", "Please subscribe.", "[Music]"):
+        for noise in ("Thanks for watching!", "Please subscribe.", "[Music]", "you", "You."):
             self.heard_now(noise)
         time.sleep(0.2)
         self.assertEqual([a[-1] for a in self.sends.argv], ["[voice] run the tests"])
