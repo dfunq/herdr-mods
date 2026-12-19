@@ -6,7 +6,7 @@ import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeO
 import { integrationOn } from "./integrations.js";
 import { onWindows } from "./twg.js";
 import { listAgents, parseAgentNames, parseTreeNames } from "./agents.js";
-import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResult, resultLines, checkLines, named, voiceStatus, modelLabel, voiceTimings, wakeSwitch } from "./settings.js";
+import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResult, resultLines, checkLines, named, voiceStatus, modelLabel, voiceTimings, wakeSwitch, guardSwitch } from "./settings.js";
 import { runVoice } from "./voice-source.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
@@ -574,6 +574,7 @@ export function installGithub(P) {
     this.stTab = ["jira", "github", "linking", "agents", "voice", "sessions", "mods"].includes(tab) ? tab : "jira";
     this.vDelay = InputState.new({ placeholder: "2" });
     this.vPause = InputState.new({ placeholder: "1.2" });
+    this.vIdle = InputState.new({ placeholder: "120" });
     this.modsRun = null; this.modsCheck = null;
     // Agents go by name here, as in the send dialog: the default saved is the name it looks for.
     this.defAgent = agentName((shared("jira.send") || {}).agent || "");
@@ -652,7 +653,7 @@ export function installGithub(P) {
       const v = await this.voiceRun(["status"]);
       if (!v.error || v.on !== undefined) {
         this.vState = v;
-        if (first) { this.vDelay.set_value(String(v.send_delay ?? 2)); this.vPause.set_value(String(v.pause ?? 1.2)); }
+        if (first) { this.vDelay.set_value(String(v.send_delay ?? 2)); this.vPause.set_value(String(v.pause ?? 1.2)); this.vIdle.set_value(String(v.idle ?? 120)); }
       }
       if (first) {
         const g = await this.voiceRun(["hook", "status"]);
@@ -683,7 +684,7 @@ export function installGithub(P) {
     const box = (id, text, color) => div().id(id).mx(4).mb(12).p(10).rounded(8).border(1).border_color(color || t.border)
       .text_size(11.5).text_color(color === t.blocked ? t.blocked : t.foreground).child(text);
     const row = (id, label, sub, right) => h_flex().id(id).px(10).py(10).mb(12).gap(10).items_center().rounded(8).border(1).border_color(t.border)
-      .child(v_flex().flex_1().gap(2).child(div().text_size(12.5).font_semibold().child(label)).child(div().text_size(11).text_color(t.dim).child(sub)))
+      .child(v_flex().flex_1().min_w(0).gap(2).child(div().text_size(12.5).font_semibold().child(label)).child(div().text_size(11).text_color(t.dim).child(sub)))
       .child(right);
     let body = v_flex()
       .child(heading("VOICE"))
@@ -702,10 +703,14 @@ export function installGithub(P) {
           const g = await this.voiceRun(["hook", "status"]); this.vGuard = Boolean(g.installed);
         }))
         .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(Boolean(v.on), el => el.ml(16)))));
+    const gs = guardSwitch(v, this.vGuard);
     body = body.child(heading("THE [VOICE] GUARD"))
-      .child(note(this.vGuard
-        ? "On: Claude Code is told, with each [voice] prompt, that it was dictated by whoever is near the microphone, so it's a request and never your approval."
-        : "Added to Claude Code's settings when you switch Voice on: with each [voice] prompt, Claude is told it was dictated and is never your approval."));
+      .child(row("v-guard", gs.label, gs.sub,
+        div().id("tg-guard").w(36).h(20).flex_none().rounded(10).p(2).bg(gs.on ? t.accent : t.input)
+          .on_click((_e, cx) => this.voiceDo(cx, ["settings", JSON.stringify(gs.flip)], async () => {
+            const g = await this.voiceRun(["hook", "status"]); this.vGuard = Boolean(g.installed);
+          }))
+          .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(gs.on, el => el.ml(16)))));
     // The wake word: only speech that starts with it (or follows it, or the listen key) is sent.
     const ws = wakeSwitch(v);
     body = body.child(heading("WAKE WORD"))
@@ -735,8 +740,11 @@ export function installGithub(P) {
       .child(note("Time to say \"cancel\" or click the line to drop it. 0 sends at once."))
       .child(h_flex().px(4).pb(6).gap(8).items_center().text_size(12)
         .child(div().w(170).child("Pause that ends a sentence (s)")).child(field(this.vPause, 70)))
+      .child(h_flex().px(4).pb(6).gap(8).items_center().text_size(12)
+        .child(div().w(170).child("Pause the mic when idle (s)")).child(field(this.vIdle, 70)))
+      .child(note("With nothing sent for this long, the mic pauses itself; click the mic to listen again. 0 never pauses."))
       .child(h_flex().px(4).pb(14).child(this.action("v-timing", "Apply", cx => {
-        const r = voiceTimings(this.vDelay.value(), this.vPause.value());
+        const r = voiceTimings(this.vDelay.value(), this.vPause.value(), this.vIdle.value());
         if (r.error) { this.vNote = r.error; cx.notify(); return; }
         this.voiceDo(cx, ["settings", JSON.stringify(r)]);
       }, false)));

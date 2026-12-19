@@ -87,7 +87,7 @@ test("the check couldn't tell: it says why", () => {
   assert.deepEqual(checkLines(null, { code: -1, error: "spawn python3 ENOENT" }).lines, ["Couldn't check for updates: spawn python3 ENOENT"]);
 });
 
-import { voiceStatus, modelLabel, voiceTimings, wakeSwitch } from "../mods/work/settings.js";
+import { voiceStatus, modelLabel, voiceTimings, wakeSwitch, guardSwitch } from "../mods/work/settings.js";
 
 test("the Voice tab says where the helper is", () => {
   assert.equal(voiceStatus({}).state, "off");
@@ -110,7 +110,7 @@ test("models and timings as the Voice tab shows and checks them", () => {
   assert.match(voiceTimings("soon", "1").error, /0 to 10/);
 });
 
-test("the Voice tab's wake-word switch is on by default and flips the trigger", () => {
+test("the Voice tab's wake-word switch is off by default and flips the trigger", () => {
   const on = wakeSwitch({ trigger: "wake", wake: "herdr", follow: 8 });
   assert.equal(on.on, true);
   assert.equal(on.label, "Need the wake word “herdr”");
@@ -120,6 +120,27 @@ test("the Voice tab's wake-word switch is on by default and flips the trigger", 
   assert.equal(off.on, false);
   assert.match(off.sub, /^Off: everything the microphone hears is sent/);
   assert.deepEqual(off.flip, { voice_trigger: "wake" });
-  assert.equal(wakeSwitch({}).on, true); // no trigger reported yet: shown on, the service's default
+  assert.equal(wakeSwitch({}).on, false); // no trigger reported yet: shown off, the service's default
   assert.equal(wakeSwitch({ wake: "computer" }).label, "Need the wake word “computer”");
+});
+
+test("the idle pause is checked with the other waits", () => {
+  assert.deepEqual(voiceTimings("2", "1.2", "120"), { voice_send_delay: 2, voice_pause: 1.2, voice_idle: 120 });
+  assert.deepEqual(voiceTimings("2", "1.2", " 0 "), { voice_send_delay: 2, voice_pause: 1.2, voice_idle: 0 });
+  assert.match(voiceTimings("2", "1.2", "").error, /0 \(never\) to 3600/);
+  assert.match(voiceTimings("2", "1.2", "-1").error, /0 \(never\) to 3600/);
+  assert.match(voiceTimings("2", "1.2", "4000").error, /0 \(never\) to 3600/);
+  assert.match(voiceStatus({ installed: true, on: true, paused: true, idle: 120 }).text, /after 120s with nothing sent/);
+});
+
+test("the Voice tab's guard switch is on by default and says what off means", () => {
+  const on = guardSwitch({}, true);
+  assert.equal(on.on, true);
+  assert.match(on.sub, /^On: with each \[voice\] prompt/);
+  assert.deepEqual(on.flip, { voice_guard: false });
+  assert.match(guardSwitch({ guard: true }, false).sub, /added to Claude Code's settings when you switch Voice on/);
+  const off = guardSwitch({ guard: false }, false);
+  assert.equal(off.on, false);
+  assert.match(off.sub, /^Off: .*could be taken as you/);
+  assert.deepEqual(off.flip, { voice_guard: true });
 });

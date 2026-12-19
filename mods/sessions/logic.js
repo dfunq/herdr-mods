@@ -3,7 +3,7 @@
 // Modified for herdr-mods: the parts of sessions.js that don't touch the app, moved here so they run
 // under `node` (tests/sessions.test.mjs). The live lists (spaces, panes, terminals) come in as
 // arguments instead of being read from herdr; the snapshot format and the matching rules are theirs.
-// Added: parseEtime (was inline in appAge) and countPrograms; holdCommands (restore starts only agents and
+// Added: parseEtime (was inline in appAge) and countPrograms; liveAgents (agents herdr kept running, so auto-restore skips); holdCommands (restore starts only agents and
 // interactive programs, never a saved command like a deploy, nor an argument like vim -c that runs one: argsRun); agentArgv (an agent's command is never its shell's); parseWindowsCommandLine and withChildAgents, so an
 // agent in a Windows terminal (where herdr reports only the shell) is saved and matched; parseFlags, continueRows
 // and withContinueEdit, for editing each agent's continue flags in Work settings › Sessions.
@@ -108,6 +108,12 @@ export function isAgent(pane, terminal) {
     || AGENT_KEYS.has(agentKeyOf(pane, terminal))
     || AGENT_KEYS.has(terminal?.foreground?.name),
   );
+}
+
+// Agents herdr kept running: herdr core outlives the app, so after an app restart they are all still there and
+// there is nothing for auto-restore to do. A terminal that has exited doesn't count.
+export function liveAgents(terminals) {
+  return (terminals || []).filter((t) => t && t.state !== "exited" && t.state !== "dead" && isAgent(null, t)).length;
 }
 
 function customContinue(settings, key) {

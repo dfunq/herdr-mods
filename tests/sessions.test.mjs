@@ -452,3 +452,23 @@ test("a restore reads Windows' process list once, not once per tab", () => {
   assert.match(src, /async function restoreTabPanes[\s\S]*?await liveTerminals\(ctx\)/);
   assert.equal((src.match(/Get-CimInstance Win32_Process \|/g) ?? []).length, 1, "one place runs the query");
 });
+
+import { liveAgents } from "../mods/sessions/logic.js";
+
+test("auto-restore sees the agents herdr kept running through an app restart", () => {
+  assert.equal(liveAgents([]), 0);
+  assert.equal(liveAgents(undefined), 0);
+  const claude = { address: "t1", state: "live", program: { key: "claude", agent: true } };
+  const shell = { address: "t2", state: "live", foreground: { name: "zsh" } };
+  const exited = { address: "t3", state: "exited", program: { key: "claude", agent: true } };
+  const reported = { address: "t4", report: { app: "codex" } };
+  assert.equal(liveAgents([shell]), 0);
+  assert.equal(liveAgents([exited, shell]), 0);
+  assert.equal(liveAgents([claude, shell, exited, reported]), 2);
+});
+
+test("auto-restore checks for kept agents before restoring", () => {
+  const src = readFileSync(new URL("../mods/sessions/sessions.js", import.meta.url), "utf8");
+  const auto = src.slice(src.indexOf("export async function autoRestore("));
+  assert.ok(auto.indexOf("liveAgents(") !== -1 && auto.indexOf("liveAgents(") < auto.indexOf("restoreSession("));
+});

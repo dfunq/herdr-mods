@@ -61,6 +61,23 @@ class HookTest(Scratch):
         self.assertEqual(voice_hook.hook(io.StringIO("{not json"), out), 0)
         self.assertEqual(out.getvalue(), "")
 
+    def test_the_guard_switched_off_is_silent_in_sessions_that_still_run_the_hook(self):
+        cfg = os.path.join(tempfile.mkdtemp(prefix="herdr-voice-cfg-"), "config.json")
+        def say(prompt):
+            out = io.StringIO()
+            with mock.patch.object(voice_hook, "CONFIG", cfg):
+                voice_hook.hook(io.StringIO(json.dumps({"prompt": prompt})), out)
+            return out.getvalue()
+        self.assertIn("additionalContext", say("[voice] hi"))  # no config: on
+        write(cfg, {"voice_guard": False})
+        self.assertEqual(say("[voice] hi"), "")
+        for kept_on in ({"voice_guard": True}, {"voice_guard": None}, {"voice_guard": "false"}, {}, []):
+            write(cfg, kept_on)
+            self.assertIn("additionalContext", say("[voice] hi"), kept_on)
+        with open(cfg, "w") as f:
+            f.write("{broken")
+        self.assertIn("additionalContext", say("[voice] hi"))
+
     def test_install_once_keeps_your_settings_and_backs_them_up(self):
         path = os.path.join(self.claude, "settings.json")
         mine = {"model": "x", "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "mine.sh"}]}],
@@ -122,6 +139,40 @@ class RouteTest(Scratch):
         self.assertIn("guard", out["error"])
         self.assertFalse(host.config["voice"])
 
+    def test_the_guard_switch_removes_and_adds_the_hook(self):
+        voice.route(["on"], "POST", {"on": True}, True)
+        self.assertTrue(voice_hook.status()["installed"])
+        code, out = voice.route(["settings"], "POST", {"voice_guard": False}, True)
+        self.assertEqual(code, 200, out)
+        self.assertFalse(host.config["voice_guard"])
+        self.assertFalse(out["guard"])
+        self.assertFalse(voice_hook.status()["installed"])
+        voice.route(["on"], "POST", {"on": False}, True)
+        code, out = voice.route(["on"], "POST", {"on": True}, True)  # guard off: Voice comes on without it
+        self.assertEqual(code, 200, out)
+        self.assertFalse(voice_hook.status()["installed"])
+        code, out = voice.route(["settings"], "POST", {"voice_guard": True}, True)
+        self.assertTrue(host.config["voice_guard"])
+        self.assertTrue(voice_hook.status()["installed"])
+
+    def test_the_guard_setting_stays_if_the_hook_cant_be_changed(self):
+        voice.route(["on"], "POST", {"on": True}, True)
+        write(os.path.join(self.claude, "settings.json"), "{broken")
+        code, out = voice.route(["settings"], "POST", {"voice_guard": False}, True)
+        self.assertEqual(code, 409)
+        self.assertNotEqual(host.config.get("voice_guard"), False)
+
+    def test_a_bad_guard_value_is_refused_and_the_guard_stays(self):
+        voice.route(["on"], "POST", {"on": True}, True)
+        for bad in (None, "yes", 2, 0, "", "ture", [], {}):
+            code, out = voice.route(["settings"], "POST", {"voice_guard": bad}, True)
+            self.assertEqual(code, 400, bad)
+            self.assertNotEqual(host.config.get("voice_guard"), False, bad)
+            self.assertTrue(voice_hook.status()["installed"], bad)
+        code, out = voice.route(["settings"], "POST", {"voice_guard": "false"}, True)
+        self.assertEqual(code, 200, out)
+        self.assertFalse(voice_hook.status()["installed"])
+
     def test_settings_are_checked_and_kept_in_range(self):
         code, out = voice.route(["settings"], "POST", {"voice_send_delay": 99, "voice_pause": 0.1, "voice_input": " USB mic ",
                                                        "voice": True}, True)
@@ -163,6 +214,17 @@ class PeerlinkTest(Scratch):
             write(os.path.join(self.home, ".peerlink", "config.json"), {"voice_input": "other"})
             host.load_config()
             self.assertEqual(host.config["voice_input"], "USB mic")  # once only
+
+    def test_the_wake_word_that_came_on_by_default_is_switched_off_once(self):
+        cfg = os.path.join(tempfile.mkdtemp(prefix="herdr-voice-cfg-"), "config.json")
+        write(cfg, {"voice": True, "voice_trigger": "wake", "voice_wake": "herdr"})
+        with mock.patch.object(host, "CONFIG", cfg):
+            host.load_config()
+            self.assertEqual(host.config["voice_trigger"], "always")
+            self.assertEqual(json.load(open(cfg))["voice_idle"], 120.0)
+            write(cfg, dict(json.load(open(cfg)), voice_trigger="wake"))  # chosen after: it stays
+            host.load_config()
+            self.assertEqual(host.config["voice_trigger"], "wake")
 
     def test_models_peerlink_fetched_are_reused(self):
         src = os.path.join(self.home, ".peerlink", "dictate", "models")
