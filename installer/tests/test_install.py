@@ -212,6 +212,50 @@ class Keys(ModsFolder):
         code, out = install.install(self.src)
         self.assertEqual(read(self.keys), "{ not json")
 
+    def test_an_action_bound_in_another_section_gets_no_key(self):
+        write(self.keys, json.dumps({"global": {"cmd-q": "app.quit"}, "terminal": {"f5": "s.save"}}))
+        code, out = install.install(self.src)
+        mine = json.loads(read(self.keys))
+        self.assertNotIn("ctrl-shift-s", mine["global"])
+        self.assertEqual(mine["terminal"], {"f5": "s.save"})
+        self.assertNotIn("global ctrl-shift-s -> s.save", out["keys_added"])
+
+    def test_the_same_chord_spelled_another_way_is_taken(self):
+        write(self.keys, json.dumps({"global": {"Shift-Ctrl-S": "mine", "control-shift-r": "mine2"}}))
+        code, out = install.install(self.src)
+        g = json.loads(read(self.keys))["global"]
+        self.assertNotIn("ctrl-shift-s", g)
+        self.assertNotIn("ctrl-shift-r", g)
+        self.assertEqual(g["ctrl-shift-x"], "v.cancel")
+        self.assertEqual(out["keys_added"], ["global ctrl-shift-x -> v.cancel"])
+
+    def test_chord(self):
+        self.assertEqual(install.chord("shift-ctrl-s"), install.chord("ctrl-shift-s"))
+        self.assertEqual(install.chord("Cmd-Alt-["), install.chord("option-command-["))
+        self.assertEqual(install.chord("cmd--"), "cmd--")
+        self.assertEqual(install.chord("shift-cmd--"), "cmd-shift--")
+        self.assertEqual(install.chord("f2"), "f2")
+        self.assertEqual(install.chord("-"), "-")
+        self.assertNotEqual(install.chord("ctrl-s"), install.chord("ctrl-shift-s"))
+
+    def test_the_file_keeps_its_indent_and_final_newline(self):
+        write(self.keys, '{\n    "global": {\n        "cmd-q": "app.quit"\n    }\n}\n')
+        install.install(self.src)
+        text = read(self.keys)
+        self.assertTrue(text.startswith('{\n    "global": {\n        "cmd-q": "app.quit",\n        "ctrl-shift-s"'))
+        self.assertTrue(text.endswith("}\n"))
+        write(self.keys, '{\n\t"global": {\n\t\t"cmd-q": "app.quit"\n\t}\n}')
+        os.remove(os.path.join(self.home, ".herdr-mods", "keys-added.json"))
+        install.install(self.src)
+        text = read(self.keys)
+        self.assertIn('\n\t\t"ctrl-shift-s": "s.save"', text)
+        self.assertTrue(text.endswith("}"))
+        write(self.keys, '{"global": {"cmd-q": "app.quit"}}')
+        os.remove(os.path.join(self.home, ".herdr-mods", "keys-added.json"))
+        install.install(self.src)
+        self.assertNotIn("\n", read(self.keys))
+        self.assertIn("ctrl-shift-s", read(self.keys))
+
 
 class Cli(ModsFolder):
     def test_json_and_plain_output(self):
