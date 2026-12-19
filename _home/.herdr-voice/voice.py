@@ -26,10 +26,12 @@ starts and ends and turns it into text; this decides where it goes and sends it:
   speech goes without it, and the work.voice-listen key (`voiced.py listen`) opens that window too. Anything else the
   microphone hears, a TV or a call in the room, is dropped unsent. Each utterance sent in the window extends it, never
   past AWAKE_MAX_S from the wake. voice_trigger "always" sends everything heard, as before. Either way the lines
-  whisper makes up from noise ("Thank you.", "Thanks for watching!") are dropped.
+  whisper makes up from noise ("Thank you.", "Thanks for watching!") are dropped, except the few a person might mean
+  ("thanks", "bye") said inside that window.
 - It waits voice_send_delay seconds first (2 by default; 0 sends at once): saying "cancel", clicking the chip or the
   line in the herdr app, or its cancel key (`voiced.py cancel`), drops it. More speech to the same tab in that
-  time joins it and restarts the wait, and so does an utterance to that tab that has started but isn't text yet.
+  time joins it and restarts the wait, and so does an utterance to that tab that has started but isn't text yet
+  (while the window after the wake word is open, and for HOLD_MAX_S at most).
 - The helper listens to the input chosen in the settings (the system default unless one is picked; it follows a new
   default), warns when that input sends only silence, and opens it again; voice_pause is the quiet that ends a sentence.
 - voice_model is the speech model (base.en, small.en, large-v3-turbo). Choosing another in the settings fetches it in the
@@ -81,6 +83,9 @@ HALLUCINATIONS = {"thank you", "thank you very much", "thanks", "thanks for watc
                   "thanks for watching and see you next time", "thank you so much for watching", "please subscribe",
                   "like and subscribe", "subscribe to my channel", "please like and subscribe", "you", "bye",
                   "the end", "music", "applause", "laughter", "silence", "subtitles by the amara org community"}
+# The ones a person might say on purpose: let through while the window after the wake word is open.
+SAYABLE = {"thank you", "thank you very much", "thanks", "you", "bye"}
+HOLD_MAX_S = 30.0  # the longest a due send waits for speech to its tab that hasn't become text yet
 RESTART_MAX_S = 60
 MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the oldest are forgotten
 
@@ -204,19 +209,26 @@ def strip_wake(text, word=None):
     word = word or wake_word()
     phrases = {" ".join(_norm(w) for w in p.split()) for p in (word, *WAKE_SOUNDALIKES.get(word, ()))}
     words = (text or "").split()
-    start = 0
-    while start < len(words) - 1 and _norm(words[start]) in WAKE_LEAD:
-        start += 1
-    for n in (3, 2, 1):  # the longest match first: "her der" before "her"
-        got = [_norm(w) for w in words[start:start + n]]
-        if len(got) == n and all(got) and (" ".join(got) in phrases or "".join(got) in phrases):
-            rest = " ".join(words[start + n:]).lstrip(" ,.;:!?-")
-            return True, rest
+    longest = max(3, *(len(p.split()) + 1 for p in phrases))  # whisper may split a word in two: "her der"
+    lead = 0
+    while lead < len(words) - 1 and _norm(words[lead]) in WAKE_LEAD:
+        lead += 1
+    for start in range(lead, -1, -1):  # past "hey" first; then with it, for a wake word that has it ("hey computer")
+        for n in range(longest, 0, -1):  # the longest match first: "her der" before "her"
+            got = [_norm(w) for w in words[start:start + n]]
+            if len(got) == n and all(got) and (" ".join(got) in phrases or "".join(got) in phrases):
+                rest = " ".join(words[start + n:]).lstrip(" ,.;:!?-")
+                return True, rest
     return False, text
 
 
 def is_hallucination(text):
-    return " ".join(_norm(w) for w in (text or "").split() if _norm(w)) in HALLUCINATIONS
+    """A line whisper makes up from noise. Inside the window after the wake word, the ones a person might mean
+    ("thanks", "bye") count as speech: whoever is talking to herdr then said them."""
+    said = " ".join(_norm(w) for w in (text or "").split() if _norm(w))
+    if said in SAYABLE and trigger() == "wake" and awake() > 0:
+        return False
+    return said in HALLUCINATIONS
 
 
 def awake(now=None):
@@ -477,6 +489,7 @@ def heard(text, target):
         if pend and pend["target"]["terminal"] == target["terminal"]:
             pend["text"] = f"{pend['text']} {text}"
             pend["until"] = time.time() + delay
+            pend.pop("held", None)  # the speech it waited for came: a new hold starts from here
         else:
             flush = pend  # a different tab: what was waiting goes now, to its own tab
             _seq[0] += 1
@@ -500,10 +513,12 @@ def _due(pid):
         pend = state["pending"]
         if not pend or pend["id"] != pid:
             return  # cancelled, or already sent
-        left = pend["until"] - time.time()
+        now = time.time()
+        left = pend["until"] - now
         if left > 0.02:
             more = left
-        elif speaking_to(pend["target"]["terminal"]):
+        elif may_join(pend, now):
+            pend.setdefault("held", now)
             more = 0.25  # you're still talking to this tab, and that piece isn't text yet: it joins this one
         else:
             state["pending"] = None
@@ -512,6 +527,17 @@ def _due(pid):
         _arm(pid, more)  # more speech joined it: wait out the new window
         return
     deliver(pend["target"], pend["text"])
+
+
+def may_join(pend, now):
+    """Whether a due send waits for speech to its tab that isn't text yet. With the wake word on and its window
+    closed, that speech is sent only if it starts with the wake word, so it doesn't hold this: a TV talking while
+    the tab has focus can't hold a send back. Never longer than HOLD_MAX_S in all."""
+    if now - pend.get("held", now) >= HOLD_MAX_S:
+        return False
+    if trigger() == "wake" and awake(now) <= 0:
+        return False
+    return speaking_to(pend["target"]["terminal"])
 
 
 def speaking_to(terminal):

@@ -580,6 +580,7 @@ class WakeTest(unittest.TestCase):
 
     hold_window = HeardTest.hold_window
     wait_send = HeardTest.wait_send
+    fire = HeardTest.fire
 
     def setUp(self):
         HeardTest.setUp(self)
@@ -619,6 +620,76 @@ class WakeTest(unittest.TestCase):
         d.config["voice_wake"] = "computer"
         self.assertEqual(voice.strip_wake("Computer, open the PR"), (True, "open the PR"))
         self.assertFalse(voice.strip_wake("herdr open the PR")[0])
+
+    def test_a_wake_word_of_more_than_three_words(self):
+        d.config["voice_wake"] = "okay my trusty computer"
+        self.assertEqual(voice.strip_wake("Okay, my trusty computer: open the PR"), (True, "open the PR"))
+        self.assertFalse(voice.strip_wake("okay my trusty laptop open the PR")[0])
+        d.config["voice_wake"] = "wake up you sleepy terminal"
+        self.assertEqual(voice.strip_wake("wake up, you sleepy terminal run it"), (True, "run it"))
+
+    def test_a_wake_word_that_starts_with_hey(self):
+        d.config["voice_wake"] = "hey computer"
+        self.assertEqual(voice.strip_wake("Hey computer, open the PR"), (True, "open the PR"))
+        self.assertEqual(voice.strip_wake("OK hey computer open the PR"), (True, "open the PR"))
+        self.assertFalse(voice.strip_wake("computer open the PR")[0])
+
+    def test_thanks_or_bye_inside_the_window_is_sent(self):
+        self.heard_now("herdr run the tests")
+        for said in ("Thanks.", "bye", "you"):
+            self.heard_now(said)
+        self.assertEqual([a[-1] for a in self.wait_send(4)],
+                         ["[voice] run the tests", "[voice] Thanks.", "[voice] bye", "[voice] you"])
+
+    def test_whispers_made_up_lines_stay_dropped_inside_the_window(self):
+        self.heard_now("herdr run the tests")
+        for noise in ("Thanks for watching!", "Please subscribe.", "[Music]"):
+            self.heard_now(noise)
+        time.sleep(0.2)
+        self.assertEqual([a[-1] for a in self.sends.argv], ["[voice] run the tests"])
+
+    def test_thanks_with_the_window_closed_is_noise(self):
+        self.heard_now("Thank you.")
+        time.sleep(0.2)
+        self.assertEqual(self.sends.argv, [])
+        self.assertEqual(voice.awake(), 0)
+
+    def tv_starts_talking(self, uid):
+        with mock.patch.object(voice, "gather", lambda: (view(), doc(), TERMS)):
+            voice.on_event({"event": "speech", "id": uid})
+
+    def test_a_tv_on_the_focused_tab_cant_hold_a_send_back(self):
+        # Sent in the window, then the window closes; a TV starts talking on the same tab before the send is due.
+        self.hold_window()
+        d.config["voice_follow"] = 0.2
+        voice.heard("herdr run the tests", self.target)
+        time.sleep(0.3)
+        self.assertEqual(voice.awake(), 0)
+        self.tv_starts_talking(41)
+        self.fire()
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] run the tests"]])
+        voice.on_event({"event": "text", "id": 41, "text": "and now back to the game"})
+        time.sleep(0.2)
+        self.assertEqual(len(self.sends.argv), 1, "the TV's line itself is dropped")
+
+    def test_inside_the_window_it_still_waits_for_the_rest_of_the_sentence(self):
+        self.hold_window()
+        voice.heard("herdr that's gonna cancel", self.target)
+        self.tv_starts_talking(42)
+        self.fire()
+        self.assertEqual(self.sends.argv, [], "held while the next piece isn't text yet")
+        voice.on_event({"event": "text", "id": 42, "text": "the ongoing thing."})
+        self.fire()
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] that's gonna cancel the ongoing thing."]])
+
+    def test_a_held_send_goes_after_the_longest_hold(self):
+        self.hold_window()
+        voice.heard("herdr run the tests", self.target)
+        self.tv_starts_talking(43)
+        with mock.patch.object(voice, "HOLD_MAX_S", 0.3):
+            self.fire()
+            self.assertEqual(self.sends.argv, [])
+            self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] run the tests"]])
 
     def test_more_speech_soon_after_goes_without_it(self):
         self.heard_now("herdr run the tests")
