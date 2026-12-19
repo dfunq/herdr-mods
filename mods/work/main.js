@@ -232,7 +232,8 @@ export default class Jira extends View {
     this.ghInit(cx);
     if (checking()) return;
     loadAgentNames(cx);  // finds out whether peerlink is installed, for its toolbar button
-    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "voice-toggle" || c === "voice-cancel") && !this.paneTool && !this.boardTab) this.voiceCommand(c); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); cx.notify(); } });
+    // voiceHost.sleep times postVoice's wait (herdr-app has no setTimeout), on this loop's lasting async context.
+    cx.spawn(async cx => { voiceHost.sleep = ms => cx.sleep(ms); for (;;) { const c = await nextCommand(); if (c === "toggle") this.toggle(); else if (c === "filter") this.menu = !this.menu; else if (c === "saved-filters") { this.fmenu = !this.fmenu; this.menu = false; } else if (c.startsWith("send-")) { const i = this.issues.find(x => x.key === c.slice(5)); if (i) this.openSend(i); } else if (c.startsWith("show-")) this.showDetail(c.slice(5)); else if (c.startsWith("pr-")) { const m = c.slice(3).match(/^(.+)#(\d+)$/); if (m) this.openPR(m[1], Number(m[2])); } else if (c.startsWith("prsend-")) { const pr = (this.prs || []).find(x => `${x.repository.nameWithOwner}#${x.number}` === c.slice(7)); if (pr) this.sendPR(pr); } else if (c === "gh-settings") this.openGhSettings(); else if ((c === "voice-toggle" || c === "voice-cancel" || c === "voice-listen") && !this.paneTool && !this.boardTab) this.voiceCommand(c); else if ((c === "tool-github" || c === "tool-jira" || (c === "tool-git" && enabled("git"))) && !this.paneTool && !this.boardTab) this.setTool(c.slice(5)); cx.notify(); } });
     this.load(cx);
     // Polls only while the window shows; a tick soon after it comes back catches up.
     // The layout's board behind the Terminal | Board switch polls only while it is the one shown.
@@ -858,6 +859,7 @@ export default class Jira extends View {
 
   voiceCommand(c) {
     if (c === "voice-cancel") this.voiceAct("cancel");
+    else if (c === "voice-listen") this.voiceAct("listen");
     else this.voiceAct(this.voiceV.paused ? "resume" : "pause");
   }
 

@@ -1,9 +1,9 @@
 // The voice mod's chip and "heard" line, from the voice state (herdr voice's, or peerlink's): node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse, chip, line, focusTarget, settingsTip, RESULT_S } from "../mods/voice/state.js";
+import { parse, chip, line, focusTarget, settingsTip, wakeTip, RESULT_S } from "../mods/voice/state.js";
 import { readFileSync } from "node:fs";
-import { pickSource, voicedCommand, herdrStatePath, runVoice } from "../mods/voice/source.js";
+import { pickSource, voicedCommand, herdrStatePath, runVoice, postVoice, POST_TIMEOUT_MS } from "../mods/voice/source.js";
 
 const on = { on: true, installed: true, helper: "running", paused: false };
 const agentPane = [{ pane: "p1", terminal: "t1", name: null, title: "api", status: "idle" }, { pane: "p2", terminal: "t2", title: "zsh", status: null }];
@@ -52,7 +52,7 @@ test("cancel, pause and resume post straight to the running service, without sta
   const posts = [], execs = [];
   const h = { exec: async (...a) => { execs.push(a); return { code: 0, stdout: "{}", stderr: "" }; },
     readTextFile: async p => (p === "C:\\Users\\x\\.herdr-voice\\service.json" ? '{"port": 5123, "token": "tok", "pid": 1}' : ""),
-    notify: () => {}, home: () => "C:\\Users\\x", windows: () => true,
+    notify: () => {}, home: () => "C:\\Users\\x", windows: () => true, sleep: () => new Promise(() => {}),
     fetch: async (url, init) => { posts.push([url, init.headers.Authorization, JSON.parse(init.body)]); return { status: 200, json: async () => ({ ok: true }) }; } };
   const r = await runVoice(h, "herdr", ["cancel"]);
   assert.equal(r.code, 0);
@@ -68,10 +68,52 @@ test("with no service to reach, or an old token, the action goes through voiced.
   for (const fetch of [async () => { throw new Error("refused"); }, async () => ({ status: 403, json: async () => ({}) })]) {
     const execs = [];
     const h = { exec: async (...a) => { execs.push(a); return { code: 0, stdout: "{}", stderr: "" }; },
-      readTextFile: async () => '{"port": 5123, "token": "tok"}', notify: () => {}, home: () => "/Users/x", windows: () => false, fetch };
+      readTextFile: async () => '{"port": 5123, "token": "tok"}', notify: () => {}, home: () => "/Users/x", windows: () => false,
+      fetch, sleep: () => new Promise(() => {}) };
     await runVoice(h, "herdr", ["cancel"]);
     assert.deepEqual(execs[0].slice(0, 2), ["python3", ["/Users/x/.herdr-voice/voiced.py", "cancel"]]);
   }
+});
+
+test("a service that answers with an error, or not in time, falls back to voiced.py", async () => {
+  const hang = () => new Promise(() => {}), now = () => Promise.resolve();
+  const cases = [
+    [async () => ({ status: 500, json: async () => ({ error: "boom" }) }), hang],
+    [async () => ({ status: 404, json: async () => ({}) }), hang],
+    [async () => ({ status: 302, json: async () => ({}) }), hang],
+    [hang, now], // no answer: the timeout wins
+  ];
+  for (const [fetch, sleep] of cases) {
+    const execs = [], waits = [];
+    const h = { exec: async (...a) => { execs.push(a); return { code: 0, stdout: "{}", stderr: "" }; },
+      readTextFile: async () => '{"port": 5123, "token": "tok"}', notify: () => {}, home: () => "/Users/x", windows: () => false,
+      fetch, sleep: ms => { waits.push(ms); return sleep(); } };
+    const r = await runVoice(h, "herdr", ["cancel"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(execs[0].slice(0, 2), ["python3", ["/Users/x/.herdr-voice/voiced.py", "cancel"]]);
+    assert.deepEqual(waits, [POST_TIMEOUT_MS]);
+  }
+  assert.ok(POST_TIMEOUT_MS < 2000, "a cancel lands inside the 2 s send delay");
+});
+
+test("without a way to time the wait, the post isn't tried", async () => {
+  let fetched = 0;
+  const h = { exec: async () => ({ code: 0, stdout: "{}", stderr: "" }), readTextFile: async () => '{"port": 1, "token": "t"}',
+    notify: () => {}, home: () => "/Users/x", windows: () => false, fetch: async () => { fetched++; return { status: 200 }; } };
+  assert.equal(await postVoice(h, "cancel"), null);
+  assert.equal(fetched, 0);
+});
+
+test("the listen key posts to the service, and does nothing for peerlink's own voice", async () => {
+  const posts = [], execs = [];
+  const h = { exec: async (...a) => { execs.push(a); return { code: 0, stdout: "{}", stderr: "" }; },
+    readTextFile: async () => '{"port": 5123, "token": "tok"}', notify: () => {}, home: () => "/Users/x", windows: () => false,
+    sleep: () => new Promise(() => {}),
+    fetch: async (url, init) => { posts.push([url, JSON.parse(init.body)]); return { status: 200, json: async () => ({ listening: true }) }; } };
+  assert.equal((await runVoice(h, "herdr", ["listen"])).code, 0);
+  assert.deepEqual(posts, [["http://127.0.0.1:5123/api/voice/listen", {}]]);
+  assert.equal((await runVoice(h, "peerlink", ["listen"])).code, 0);
+  assert.equal(execs.length, 0);
 });
 
 test("the voice and work mods carry the same voice source", () => {
@@ -141,7 +183,7 @@ test("the chip's tooltip names the microphone and the timings", () => {
 
 test("the suggested cancel key is free in terminals and goes to the work toolbar's mic", () => {
   const keys = JSON.parse(readFileSync(new URL("../mods/voice/keys.json", import.meta.url)));
-  assert.deepEqual(keys, { global: { "ctrl-shift-x": "work.voice-cancel" } });
+  assert.deepEqual(keys, { global: { "ctrl-shift-x": "work.voice-cancel", "ctrl-shift-h": "work.voice-listen" } });
 });
 
 test("after it, the line says what happened for a few seconds, then goes", () => {
@@ -162,5 +204,20 @@ test("the voice and work mods carry the same voice state", () => {
 
 test("the palette's Voice commands go to the work toolbar, which draws the mic", () => {
   const mod = JSON.parse(readFileSync(new URL("../mods/voice/mod.json", import.meta.url)));
-  assert.deepEqual(mod.palette.map(p => p.command), ["work.voice-cancel", "work.voice-toggle"]);
+  assert.deepEqual(mod.palette.map(p => p.command), ["work.voice-cancel", "work.voice-toggle", "work.voice-listen"]);
+});
+
+test("with the wake word on, the tooltip says how to be heard, and the line counts down the window after it", () => {
+  const wake = { ...on, trigger: "wake", wake: "herdr" };
+  assert.match(chip(wake, { name: "api", agent: true }).tip, /Start with “herdr” \(or press the listen key, ctrl-shift-h\)/);
+  assert.equal(wakeTip({ ...on, trigger: "always" }), "");
+  assert.equal(wakeTip(on), ""); // an older service, or peerlink's voice: no wake word there
+  const l = line({ ...wake, awake_until: 106.2 }, 100);
+  assert.equal(l.kind, "muted");
+  assert.match(l.text, /^listening · 7s · what you say now goes to the tab in focus without “herdr”/);
+  assert.equal(line({ ...wake, awake_until: 99 }, 100), null);
+  assert.equal(line({ ...wake, awake_until: 106, paused: true }, 100), null);
+  assert.equal(line({ ...on, trigger: "always", awake_until: 106 }, 100), null);
+  // what's waiting to be sent comes first
+  assert.equal(line({ ...wake, awake_until: 106, pending: { id: 3, text: "x", to: "api", until: 101 } }, 100).kind, "pending");
 });

@@ -133,6 +133,7 @@ class HeardTest(unittest.TestCase):
         kept = copy.deepcopy(d.config)
         self.addCleanup(lambda: (d.config.clear(), d.config.update(kept)))
         d.config["voice_send_delay"] = 0.3
+        d.config["voice_trigger"] = "always"  # these test where text goes; WakeTest tests what is let through
         self.sends = Sends()
         for p in (mock.patch.object(voice.subprocess, "run", self.sends.run),
                   mock.patch.object(d, "find_hc", lambda: "/bin/hc"),
@@ -571,6 +572,134 @@ class HeardTest(unittest.TestCase):
         with open(os.path.join(d.HOME, "voice.json")) as f:
             self.assertEqual(json.load(f)["pending"]["text"], "newer")
         voice.state["pending"] = None
+
+
+class WakeTest(unittest.TestCase):
+    """Only speech meant for herdr is sent: the wake word, a short window after it, or the listen key. A TV in the
+    room is dropped unsent, and the [voice] prefix stays on what is sent."""
+
+    hold_window = HeardTest.hold_window
+    wait_send = HeardTest.wait_send
+
+    def setUp(self):
+        HeardTest.setUp(self)
+        d.config.update(voice_trigger="wake", voice_wake="herdr", voice_follow=8.0, voice="on", voice_paused=False)
+        voice.sleep_now()
+        self.addCleanup(voice.sleep_now)
+
+    def heard_now(self, text):
+        d.config["voice_send_delay"] = 0
+        voice.heard(text, self.target)
+
+    def test_on_by_default(self):
+        self.assertEqual(d.DEFAULT_CONFIG["voice_trigger"], "wake")
+        self.assertEqual(d.DEFAULT_CONFIG["voice_wake"], "herdr")
+
+    def test_speech_without_the_wake_word_is_never_sent(self):
+        for ad in ("Try the new whitening strips today", "and now back to the game", "call 1-800 now"):
+            self.assertIsNone(voice.heard(ad, self.target))
+        time.sleep(0.2)
+        self.assertEqual(self.sends.argv, [])
+        self.assertIsNone(voice.state["pending"])
+
+    def test_the_wake_word_is_taken_off_and_the_rest_sent_with_the_prefix(self):
+        self.heard_now("Herdr, run the tests.")
+        self.assertEqual(self.wait_send()[0][-1], "[voice] run the tests.")
+
+    def test_hey_and_whispers_spellings_wake_it(self):
+        for said in ("Hey herder, check the logs", "OK, Herdr. check the logs", "her der check the logs",
+                     "Herter: check the logs"):
+            self.assertEqual(voice.strip_wake(said, "herdr"), (True, "check the logs"), said)
+
+    def test_a_word_that_only_starts_like_it_doesnt(self):
+        for said in ("Her doctor called", "heard you", "herd of cattle", "the herder said", "hey there"):
+            self.assertFalse(voice.strip_wake(said, "herdr")[0], said)
+
+    def test_a_wake_word_of_your_own(self):
+        d.config["voice_wake"] = "computer"
+        self.assertEqual(voice.strip_wake("Computer, open the PR"), (True, "open the PR"))
+        self.assertFalse(voice.strip_wake("herdr open the PR")[0])
+
+    def test_more_speech_soon_after_goes_without_it(self):
+        self.heard_now("herdr run the tests")
+        self.heard_now("and then the linter")
+        self.assertEqual([a[-1] for a in self.wait_send(2)], ["[voice] run the tests", "[voice] and then the linter"])
+
+    def test_the_window_closes(self):
+        d.config["voice_follow"] = 0.2
+        self.heard_now("herdr run the tests")
+        self.wait_send()
+        time.sleep(0.3)
+        self.heard_now("the weather tonight is clear")
+        time.sleep(0.2)
+        self.assertEqual(len(self.sends.argv), 1)
+
+    def test_a_tv_left_talking_cant_hold_the_window_open(self):
+        now = 1000.0
+        voice.wake(now)
+        for t in range(1, 200):
+            voice.wake(now + t, follow=True)  # a follow-up every second
+        self.assertLessEqual(voice._awake["until"], now + voice.AWAKE_MAX_S)
+
+    def test_the_wake_word_alone_opens_the_window_and_sends_nothing(self):
+        self.heard_now("Hey herdr.")
+        time.sleep(0.1)
+        self.assertEqual(self.sends.argv, [])
+        self.assertGreater(voice.awake(), 0)
+        self.heard_now("open the pull request")
+        self.assertEqual(self.wait_send()[0][-1], "[voice] open the pull request")
+
+    def test_the_listen_key_opens_the_window(self):
+        code, out = voice.route(["listen"], "POST", {}, False)
+        self.assertEqual(code, 200)
+        self.assertTrue(out["listening"])
+        self.assertTrue(out["awake_until"])
+        self.heard_now("show me the diff")
+        self.assertEqual(self.wait_send()[0][-1], "[voice] show me the diff")
+
+    def test_the_listen_key_does_nothing_while_paused(self):
+        d.config["voice_paused"] = True
+        self.assertFalse(voice.listen())
+        self.assertEqual(voice.awake(), 0)
+
+    def test_pausing_closes_the_window(self):
+        voice.wake()
+        with mock.patch.object(voice, "applied", lambda: None):
+            voice.route(["pause"], "POST", {"paused": True}, False)
+        self.assertEqual(voice.awake(), 0)
+
+    def test_saying_cancel_after_the_wake_word_cancels(self):
+        self.hold_window()
+        voice.heard("herdr delete the branch", self.target)
+        voice.heard("herdr, cancel", self.target)
+        self.assertIsNone(voice.state["pending"])
+        self.assertTrue(voice.state["last"]["cancelled"])
+
+    def test_whispers_lines_for_noise_are_never_sent(self):
+        d.config["voice_trigger"] = "always"
+        for noise in ("Thank you.", "Thanks for watching!", "you", "[Music]", "Please subscribe."):
+            self.heard_now(noise)
+        time.sleep(0.2)
+        self.assertEqual(self.sends.argv, [])
+
+    def test_always_sends_everything_heard(self):
+        d.config["voice_trigger"] = "always"
+        self.heard_now("run the tests")
+        self.assertEqual(self.wait_send()[0][-1], "[voice] run the tests")
+
+    def test_the_mod_sees_the_trigger_and_the_window(self):
+        snap = voice.snapshot()
+        self.assertEqual((snap["trigger"], snap["wake"], snap["awake_until"]), ("wake", "herdr", None))
+        voice.wake()
+        self.assertGreater(voice.snapshot()["awake_until"], time.time())
+
+    def test_the_settings_take_the_trigger(self):
+        f = voice.SETTINGS
+        self.assertEqual(f["voice_trigger"]("always"), "always")
+        self.assertEqual(f["voice_trigger"]("anything"), "wake")
+        self.assertEqual(f["voice_wake"]("  Hey   Computer "), "hey computer")
+        self.assertEqual(f["voice_wake"](""), "herdr")
+        self.assertEqual(f["voice_follow"](120), 60.0)
 
 
 class SupervisorTest(unittest.TestCase):

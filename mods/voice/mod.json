@@ -3,6 +3,7 @@
   "title": "Voice",
   "palette": [
     { "title": "Voice: cancel what's waiting to be sent", "command": "work.voice-cancel", "words": "dictation mic drop ctrl-shift-x" },
-    { "title": "Voice: pause or resume the microphone", "command": "work.voice-toggle", "words": "dictation mic mute" }
+    { "title": "Voice: pause or resume the microphone", "command": "work.voice-toggle", "words": "dictation mic mute" },
+    { "title": "Voice: listen now, without the wake word", "command": "work.voice-listen", "words": "dictation mic push to talk herdr ctrl-shift-h" }
   ]
 }

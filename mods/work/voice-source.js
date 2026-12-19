@@ -32,28 +32,38 @@ export const herdrServicePath = (home, windows) => `${home}${sepOf(windows)}.her
 // The actions that go straight to a running service: a cancel has to land inside the send delay (2 s), and starting
 // python to send it is too slow on Windows, where voiced.py's check that the service runs starts PowerShell.
 const DIRECT = { cancel: ["/cancel", { how: "click" }], pause: ["/pause", { paused: true }],
-                 resume: ["/pause", { paused: false }] };
+                 resume: ["/pause", { paused: false }], listen: ["/listen", {}] };
+
+// How long the service has to answer before voiced.py is asked instead.
+export const POST_TIMEOUT_MS = 1500;
 
 // Posts the action to the service named in service.json (127.0.0.1, its token). The result like exec's, or null when
-// there's no service to reach, so the caller falls back to voiced.py (which starts one when it should).
+// there's no service to reach, it doesn't answer within POST_TIMEOUT_MS, or it answers with anything but a 2xx, so
+// the caller falls back to voiced.py (which starts one when it should, and words the error). h.sleep (the app's
+// cx.sleep: herdr-app has no setTimeout) times the wait; without it the post isn't tried.
 export async function postVoice(h, what) {
   const route = DIRECT[what], fetchFn = h.fetch || globalThis.fetch;
-  if (!route || typeof fetchFn !== "function") return null;
+  if (!route || typeof fetchFn !== "function" || typeof h.sleep !== "function") return null;
   try {
     const svc = JSON.parse((await h.readTextFile(herdrServicePath(h.home(), h.windows()))) || "{}");
     if (!svc?.port || !svc?.token) return null;
-    const r = await fetchFn(`http://127.0.0.1:${Number(svc.port)}/api/voice${route[0]}`, { method: "POST",
-      headers: { Authorization: `Bearer ${svc.token}`, "Content-Type": "application/json" }, body: JSON.stringify(route[1]) });
-    if (r.status === 403) return null; // an old service.json: voiced.py finds the running one
+    const TIMEOUT = {};
+    const r = await Promise.race([
+      fetchFn(`http://127.0.0.1:${Number(svc.port)}/api/voice${route[0]}`, { method: "POST",
+        headers: { Authorization: `Bearer ${svc.token}`, "Content-Type": "application/json" }, body: JSON.stringify(route[1]) }),
+      Promise.resolve(h.sleep(POST_TIMEOUT_MS)).then(() => TIMEOUT),
+    ]);
+    if (r === TIMEOUT || !r || !(r.status >= 200 && r.status < 300)) return null; // voiced.py tries again, or says why
     let out = {};
     try { out = await r.json(); } catch {}
-    return { code: r.status < 400 ? 0 : 1, stdout: JSON.stringify(out), stderr: "" };
+    return { code: 0, stdout: JSON.stringify(out), stderr: "" };
   } catch { return null; }
 }
 
-// Runs a voice action (cancel, pause, resume, ensure...) on the source shown. h: {exec, readTextFile, notify, home,
-// windows, fetch?}. Says so in a notification when it fails, unless quiet.
+// Runs a voice action (cancel, listen, pause, resume, ensure...) on the source shown. h: {exec, readTextFile, notify,
+// home, windows, fetch?, sleep?}. Says so in a notification when it fails, unless quiet.
 export async function runVoice(h, source, args, { quiet = false, timeout = 30000 } = {}) {
+  if (source === PEERLINK && args[0] === "listen") return { code: 0, stdout: "{}", stderr: "" }; // no wake word there
   if (source === PEERLINK) return runPeerlink(h, ["voice", ...args], { timeout, quiet, title: "Voice" });
   const direct = args.length === 1 ? await postVoice(h, args[0]) : null;
   if (direct) return report(h, direct, quiet);
