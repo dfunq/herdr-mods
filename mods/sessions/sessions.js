@@ -7,6 +7,8 @@
 // agents, shells and interactive programs; any other saved command gets a shell in its folder (holdCommands). On Windows, where herdr
 // reports only a terminal's shell, the agent running in it is found in Windows' process list (liveTerminals),
 // read once per restore; a program restored there starts inside PowerShell (-NoExit), so its pane stays.
+// Auto-restore does nothing when herdr core kept agents running through an app restart (liveAgents): it is for
+// after herdr itself started again, and reconciling a live layout against an old snapshot opened extra terminals.
 //
 // Save and restore every space, tab and running program, on this computer and
 // on connected machines. AI agents come back with their own "continue last
@@ -20,7 +22,7 @@ import {
   shared, spaces, terminals, writeTextFile, window,
 } from "herdr";
 import {
-  buildSnapshot, countPrograms, findSpace, findTab, parseEtime, parseSnapshot, POSIX_SHELL,
+  buildSnapshot, countPrograms, findSpace, findTab, liveAgents, parseEtime, parseSnapshot, POSIX_SHELL,
   continueRows, holdCommands, restoreArgv, sameProgram, shellFromSnapshot, shellFromTerminals, stripEmpty, windowsShell, withChildAgents, withContinueEdit,
 } from "./logic.js";
 
@@ -524,6 +526,15 @@ export async function autoRestore(cx) {
     const started = Math.round(Date.now() / 1000 - age);
     if (Math.abs(Number(shared("sessions.auto_started")) - started) <= 5) return;
     setShared("sessions.auto_started", started);
+    // Only the app restarted if herdr core kept agents running: nothing is missing, so restore nothing.
+    if (cx) await waitForMachines(cx, snapshot);
+    const kept = liveAgents(await liveTerminals());
+    if (kept) {
+      notify({ title: "Sessions kept running",
+        body: `herdr kept ${kept} ${kept === 1 ? "agent" : "agents"} running, so nothing was restored. Restore in the sidebar opens anything missing.`,
+        level: "info" });
+      return;
+    }
     await restoreSession({ cx, auto: true });
   } catch (error) {
     console.log(`sessions auto-restore: ${error?.message ?? error}`);
