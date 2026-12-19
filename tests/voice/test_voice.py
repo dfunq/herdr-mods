@@ -682,6 +682,19 @@ class WakeTest(unittest.TestCase):
         time.sleep(0.2)
         self.assertEqual(self.sends.argv, [])
 
+    def test_with_the_switch_off_its_todays_behaviour_plus_the_noise_filter(self):
+        p = mock.patch.object(voice, "applied", lambda: None)  # no helper start from the settings route
+        p.start()
+        self.addCleanup(p.stop)
+        code, _ = voice.route(["settings"], "POST", {"voice_trigger": "always"}, True)
+        self.assertEqual(code, 200)
+        self.assertEqual(voice.trigger(), "always")
+        self.heard_now("Thanks for watching!")
+        self.heard_now("and now back to the game")  # no wake word, no window: sent, as before
+        self.assertEqual([a[-1] for a in self.wait_send()], ["[voice] and now back to the game"])
+        voice.route(["settings"], "POST", {"voice_trigger": "wake"}, True)
+        self.assertEqual(voice.trigger(), "wake")
+
     def test_always_sends_everything_heard(self):
         d.config["voice_trigger"] = "always"
         self.heard_now("run the tests")
