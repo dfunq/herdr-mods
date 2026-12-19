@@ -21,13 +21,16 @@ starts and ends and turns it into text; this decides where it goes and sends it:
 - An agent waiting on a dialog or permission prompt (blocked), or one whose status hc can't give, is never typed
   into: typed text or Enter could answer the dialog. The text waits, "queued for" it, up to an hour, and goes once
   the agent is idle, working or done.
-- Only speech meant for herdr is sent (voice_trigger "wake", the default): an utterance that starts with the wake
-  word (voice_wake, "herdr"; "hey herdr" too) opens a short window (voice_follow seconds, 8 by default) in which more
-  speech goes without it, and the work.voice-listen key (`voiced.py listen`) opens that window too. Anything else the
-  microphone hears, a TV or a call in the room, is dropped unsent. Each utterance sent in the window extends it, never
-  past AWAKE_MAX_S from the wake. voice_trigger "always" sends everything heard, as before. Either way the lines
-  whisper makes up from noise ("Thank you.", "Thanks for watching!") are dropped, except the few a person might mean
-  ("thanks", "bye") said inside that window.
+- Everything heard is sent (voice_trigger "always", the default), and Voice pauses itself after voice_idle seconds
+  with nothing sent (120 by default; 0 never): the mic then stays closed until it's clicked, resumed or the listen key
+  is pressed, so a microphone left open doesn't type a TV into a tab for long. Speech that is dropped doesn't count as
+  use; an utterance being heard or a send waiting does.
+- With voice_trigger "wake" (a switch in the settings), only speech meant for herdr is sent: an utterance that starts
+  with the wake word (voice_wake, "herdr"; "hey herdr" too) opens a short window (voice_follow seconds, 8 by default)
+  in which more speech goes without it, and the work.voice-listen key (`voiced.py listen`) opens that window too.
+  Anything else the microphone hears is dropped unsent. Each utterance sent in the window extends it, never past
+  AWAKE_MAX_S from the wake. Either way the lines whisper makes up from noise ("Thank you.", "Thanks for watching!")
+  are dropped, except the few a person might mean ("thanks", "bye") said inside that window.
 - It waits voice_send_delay seconds first (2 by default; 0 sends at once): saying "cancel", clicking the chip or the
   line in the herdr app, or its cancel key (`voiced.py cancel`), drops it. More speech to the same tab in that
   time joins it and restarts the wait, and so does an utterance to that tab that has started but isn't text yet
@@ -102,6 +105,7 @@ _next_start = [0.0]
 _seq = [0]
 _started = [False]
 _awake = {"until": 0.0, "since": 0.0}  # the window after a wake word (or the listen key): when it ends, when it opened
+_last_use = [time.time()]  # when something was last sent or the mic opened, for the idle pause
 _device = [None]  # (input, pause, model) the running helper was started with; input "" is the system default
 _fetching = [None]  # the model being fetched for a switch, or None
 _machine = []
@@ -184,8 +188,52 @@ def pause_s():
 
 
 def trigger():
-    """"wake" (only speech that starts with the wake word, and what follows it) or "always" (everything heard)."""
-    return "always" if str(pl.config.get("voice_trigger") or "") == "always" else "wake"
+    """"always" (everything heard, the default) or "wake" (only speech that starts with the wake word, and what
+    follows it)."""
+    return "wake" if str(pl.config.get("voice_trigger") or "") == "wake" else "always"
+
+
+IDLE_S = 120.0  # the default voice_idle: Voice pauses itself after this long with nothing sent
+
+
+def idle_s():
+    """Seconds with nothing sent before Voice pauses itself (0: never)."""
+    try:
+        return max(0.0, min(3600.0, float(pl.config.get("voice_idle", IDLE_S))))
+    except (TypeError, ValueError):
+        return IDLE_S
+
+
+def guard_on():
+    """Whether the [voice] guard is wanted (on by default): switching it off in the settings removes the hook."""
+    return pl.config.get("voice_guard", True) is not False
+
+
+def used(now=None):
+    """Something was said for a tab, or the mic was opened: the idle pause counts from here."""
+    _last_use[0] = now if now is not None else time.time()
+
+
+def idle_due(now=None):
+    """Whether Voice has gone voice_idle seconds with nothing sent, nothing heard and nothing waiting."""
+    now = now if now is not None else time.time()
+    limit = idle_s()
+    with _lock:
+        busy = state["hearing"] or state["pending"] or state["queued"]
+    if busy:
+        used(now)
+        return False
+    return limit > 0 and now - _last_use[0] >= limit
+
+
+def pause_idle():
+    """Pause the microphone after voice_idle seconds of nothing sent: it opens again with a click, resume or the
+    listen key."""
+    with pl.lock:
+        pl.config["voice_paused"] = True
+        pl.save_config()
+    sleep_now()
+    pl.log("voice", f"paused after {idle_s():g}s with nothing sent")
 
 
 def wake_word():
@@ -256,6 +304,7 @@ def listen():
     """The listen key: what's said in the next voice_follow seconds goes without the wake word."""
     if not pl.config.get("voice") or pl.config.get("voice_paused"):
         return False
+    used()
     with _lock:
         _awake["since"] = time.time()
         _awake["until"] = _awake["since"] + max(follow_s(), 3.0)
@@ -324,7 +373,7 @@ def snapshot():
             "fetch": dict(state["fetch"]) if state["fetch"] else None,
             "whisper_cli": state["whisper_cli"], "backend": state["backend"], "backend_why": state["backend_why"],
             "gpu_build": gpu_build(),
-            "trigger": trigger(), "wake": wake_word(), "follow": follow_s(),
+            "trigger": trigger(), "wake": wake_word(), "follow": follow_s(), "idle": idle_s(), "guard": guard_on(),
             "awake_until": _awake["until"] if _awake["until"] > time.time() else None,
         }
 
@@ -479,6 +528,7 @@ def heard(text, target):
         pl.log("voice", "dropped an utterance:", why)
         _set(last={"text": text, "error": why, "at": time.time()})
         return None
+    used()
     delay = send_delay()
     if delay <= 0:
         in_background(deliver, target, text)
@@ -749,6 +799,7 @@ def on_event(ev):
     """One line from the helper."""
     kind = ev.get("event")
     if kind == "ready":
+        used()  # listening now: the idle pause counts from here
         _fails[0] = 0
         device = str(ev.get("device") or "")[:200]
         pl.log("voice", "listening on", device or "the default input")
@@ -882,6 +933,7 @@ def kill_orphan():
 
 
 def start_helper():
+    used()  # the idle pause counts from when the mic opens, however long the helper took to start
     with _life:
         if _proc[0] is not None and _proc[0].poll() is None:
             return  # one is running: never a second
@@ -949,7 +1001,10 @@ def tick():
 
 def _tick():
     proc = _proc[0]
+    if wanted() and proc is not None and proc.poll() is None and idle_due():
+        pause_idle()
     if not wanted():
+        used()  # paused or off: the idle pause counts from when the mic opens again
         if proc is not None:
             stop_helper()
         elif os.path.exists(pidfile()):
@@ -1250,9 +1305,20 @@ def devices():
 SETTINGS = {"voice_input": lambda v: str(v or "").strip()[:200],
             "voice_send_delay": lambda v: max(0.0, min(10.0, float(v))),
             "voice_pause": lambda v: max(0.6, min(3.0, float(v))),
-            "voice_trigger": lambda v: "always" if str(v) == "always" else "wake",
+            "voice_trigger": lambda v: "wake" if str(v) == "wake" else "always",
             "voice_wake": lambda v: " ".join(str(v or "").lower().split())[:40] or WAKE,
-            "voice_follow": lambda v: max(0.0, min(60.0, float(v)))}
+            "voice_follow": lambda v: max(0.0, min(60.0, float(v))),
+            "voice_idle": lambda v: max(0.0, min(3600.0, float(v))),
+            "voice_guard": lambda v: _strict_bool(v)}
+
+
+def _strict_bool(v):
+    """true or false only (or "true"/"false"): anything else is refused, never read as off. The guard fails closed."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+        return v.strip().lower() == "true"
+    raise ValueError(f"voice_guard is true or false, not {v!r}")
 
 
 def route(rest, method, body, owner):
@@ -1280,9 +1346,9 @@ def route(rest, method, body, owner):
         return 403, {"error": "Voice is switched on and set up only in the work settings (the gear) > Voice"}
     if rest == ["on"] and method == "POST":
         if bool(body.get("on", True)):
-            # The [voice] guard first: Voice never types into Claude Code without it.
+            # The [voice] guard first: with it on (the default) Voice never types into Claude Code without it.
             import voice_hook
-            guard = voice_hook.install()
+            guard = voice_hook.install() if guard_on() else {"ok": True}
             if not guard.get("ok"):
                 return 409, {"error": "Voice stays off: the [voice] guard couldn't be added to Claude Code's settings: "
                                       + str(guard.get("error") or "")}
@@ -1299,6 +1365,14 @@ def route(rest, method, body, owner):
             changes = {k: SETTINGS[k](v) for k, v in (body or {}).items() if k in SETTINGS}
         except (TypeError, ValueError) as err:
             return 400, {"error": f"not a setting value: {err}"}
+        if "voice_guard" in changes:
+            # The guard switch adds or removes the hook in Claude Code's settings; the setting follows only if it did.
+            import voice_hook
+            done = voice_hook.install() if changes["voice_guard"] else voice_hook.remove()
+            if not done.get("ok"):
+                return 409, {"error": "The [voice] guard couldn't be changed in Claude Code's settings: "
+                                      + str(done.get("error") or "")}
+            pl.log("voice", "the [voice] guard switched", "on" if changes["voice_guard"] else "off")
         with pl.lock:
             pl.config.update(changes)
             pl.save_config()

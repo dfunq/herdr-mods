@@ -17,7 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from voicehost import VOICE_RULE  # noqa: E402
+from voicehost import CONFIG, VOICE_RULE  # noqa: E402
 
 PREFIX = "[voice]"
 MARK = "voice_hook.py"  # how our entry is found in settings.json
@@ -28,10 +28,24 @@ def context_for(prompt):
     return VOICE_RULE if str(prompt or "").lstrip().startswith(PREFIX) else None
 
 
+def switched_off(path=None):
+    """Whether the owner switched the guard off in the Voice tab. Claude Code reads its hooks only when a session
+    starts, so a session that was already running keeps calling this after the switch removed it from settings.json:
+    the switch is read here, each time, so off means off at once. Only a real false counts; a missing or unreadable
+    config keeps the guard on."""
+    try:
+        with open(path or CONFIG, encoding="utf-8") as f:
+            return json.load(f).get("voice_guard") is False
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def hook(stdin, stdout):
     try:
         data = json.load(stdin)
     except ValueError:
+        return 0
+    if switched_off():
         return 0
     extra = context_for(data.get("prompt") if isinstance(data, dict) else "")
     if extra:

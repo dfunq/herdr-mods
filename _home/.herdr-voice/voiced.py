@@ -11,7 +11,7 @@ and answers the herdr app's mic and settings. Standard library only; the helper 
     voiced.py install           make the helper's venv and fetch its models (the settings' Install button)
     voiced.py model NAME        switch the speech model
     voiced.py settings JSON     {"voice_input", "voice_send_delay", "voice_pause", "voice_trigger", "voice_wake",
-                                 "voice_follow"}
+                                 "voice_follow", "voice_idle", "voice_guard"}
     voiced.py devices           the microphones there are
     voiced.py hook install      add the [voice] guard to Claude Code's settings (voice_hook.py)
     voiced.py stop              end the service

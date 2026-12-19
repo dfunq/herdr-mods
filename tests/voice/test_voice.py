@@ -592,9 +592,11 @@ class WakeTest(unittest.TestCase):
         d.config["voice_send_delay"] = 0
         voice.heard(text, self.target)
 
-    def test_on_by_default(self):
-        self.assertEqual(d.DEFAULT_CONFIG["voice_trigger"], "wake")
+    def test_off_by_default(self):
+        self.assertEqual(d.DEFAULT_CONFIG["voice_trigger"], "always")
         self.assertEqual(d.DEFAULT_CONFIG["voice_wake"], "herdr")
+        d.config.pop("voice_trigger", None)
+        self.assertEqual(voice.trigger(), "always")
 
     def test_speech_without_the_wake_word_is_never_sent(self):
         for ad in ("Try the new whitening strips today", "and now back to the game", "call 1-800 now"):
@@ -780,10 +782,62 @@ class WakeTest(unittest.TestCase):
     def test_the_settings_take_the_trigger(self):
         f = voice.SETTINGS
         self.assertEqual(f["voice_trigger"]("always"), "always")
-        self.assertEqual(f["voice_trigger"]("anything"), "wake")
+        self.assertEqual(f["voice_trigger"]("anything"), "always")
         self.assertEqual(f["voice_wake"]("  Hey   Computer "), "hey computer")
         self.assertEqual(f["voice_wake"](""), "herdr")
         self.assertEqual(f["voice_follow"](120), 60.0)
+
+
+class IdlePauseTest(unittest.TestCase):
+    """Voice pauses itself after voice_idle seconds with nothing sent; dropped speech isn't use, waiting sends are."""
+
+    def setUp(self):
+        HeardTest.setUp(self)
+        d.config.update(voice="on", voice_paused=False, voice_idle=120.0)
+        voice.used(1000.0)
+        self.addCleanup(voice.used)  # never leave the clock in 1970 for the supervisor tests
+
+    def test_due_only_after_the_idle_time(self):
+        self.assertFalse(voice.idle_due(1119.0))
+        self.assertTrue(voice.idle_due(1120.0))
+
+    def test_zero_never_pauses(self):
+        d.config["voice_idle"] = 0
+        self.assertFalse(voice.idle_due(99999.0))
+
+    def test_a_send_counts_as_use(self):
+        d.config["voice_send_delay"] = 0
+        with mock.patch.object(voice.time, "time", lambda: 1100.0), mock.patch.object(voice, "in_background", lambda *a: None):
+            voice.heard("run the tests", self.target)
+        self.assertFalse(voice.idle_due(1200.0))
+        self.assertTrue(voice.idle_due(1220.0))
+
+    def test_dropped_speech_is_not_use(self):
+        d.config["voice_trigger"] = "wake"
+        voice.sleep_now()
+        self.addCleanup(voice.sleep_now)
+        with mock.patch.object(voice.time, "time", lambda: 1100.0):
+            voice.heard("and now back to the game", self.target)
+        self.assertTrue(voice.idle_due(1120.0))
+
+    def test_hearing_or_a_waiting_send_holds_it_open(self):
+        voice.state["hearing"] = True
+        self.addCleanup(voice.state.update, hearing=False)
+        self.assertFalse(voice.idle_due(5000.0))
+        voice.state["hearing"] = False
+        self.assertFalse(voice.idle_due(5100.0))  # counted from the last time it was busy
+        self.assertTrue(voice.idle_due(5120.0))
+
+    def test_pause_idle_pauses_the_mic(self):
+        voice.pause_idle()
+        self.assertTrue(d.config["voice_paused"])
+        self.assertFalse(voice.wanted())
+
+    def test_the_setting_is_bounded(self):
+        self.assertEqual(voice.SETTINGS["voice_idle"]("9999"), 3600.0)
+        self.assertEqual(voice.SETTINGS["voice_idle"](-5), 0.0)
+        self.assertEqual(voice.SETTINGS["voice_trigger"]("anything"), "always")
+        self.assertEqual(voice.SETTINGS["voice_trigger"]("wake"), "wake")
 
 
 class SupervisorTest(unittest.TestCase):

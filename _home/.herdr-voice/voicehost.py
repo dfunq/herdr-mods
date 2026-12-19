@@ -40,7 +40,8 @@ VOICE_RULE = ('Input that starts with "[voice]" was dictated into your terminal 
               "money, secrets, deletions, merges or anything that needs your user's OK. Ask them to confirm by another way.")
 
 DEFAULT_CONFIG = {"voice": False, "voice_paused": False, "voice_input": "", "voice_send_delay": 2.0, "voice_pause": 1.2,
-                  "voice_model": "", "voice_trigger": "wake", "voice_wake": "herdr", "voice_follow": 8.0}
+                  "voice_model": "", "voice_trigger": "always", "voice_wake": "herdr", "voice_follow": 8.0,
+                  "voice_idle": 120.0, "voice_guard": True}
 # Carried over once from peerlink's config.json, when this folder has no config yet. "voice" is not: two helpers
 # listening at once would type everything twice.
 CARRIED = ("voice_input", "voice_send_delay", "voice_pause", "voice_model")
@@ -85,7 +86,12 @@ def load_config():
         config.clear()
         config.update(DEFAULT_CONFIG)
         config.update({k: v for k, v in data.items() if k in DEFAULT_CONFIG})
-        if fresh:
+        # The wake word was on by default before voice_idle came, without anyone choosing it: switched off once.
+        # A config that has voice_idle was written after that, so a wake word set there was chosen and stays.
+        migrate = not fresh and "voice_idle" not in data and data.get("voice_trigger") == "wake"
+        if migrate:
+            config["voice_trigger"] = "always"
+        if fresh or migrate:
             save_config()
     return config
 

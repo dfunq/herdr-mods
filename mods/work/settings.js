@@ -107,29 +107,45 @@ export function voiceStatus(v) {
   if (v.error) return { state: v.error.startsWith("peerlink's own voice") ? "waiting" : "error", text: v.error, busy: false };
   if (!v.installed) return { state: "off", text: "The voice helper isn't installed yet. It runs speech recognition on this computer: nothing you say leaves it.", busy: false };
   if (!v.on) return { state: "ready", text: "Installed. Switch Voice on to start listening.", busy: false };
-  if (v.paused) return { state: "paused", text: "The microphone is paused: click the mic to listen again.", busy: false };
+  if (v.paused) return { state: "paused", text: v.idle ? `The microphone is paused (it pauses itself after ${v.idle}s with nothing sent): click the mic to listen again.` : "The microphone is paused: click the mic to listen again.", busy: false };
   if (v.helper === "running") return { state: "listening", text: `Listening on ${v.device || "the default microphone"}.`, busy: false };
   return { state: "starting", text: "Starting the microphone…", busy: true };
 }
 
-// The Voice tab's wake-word switch: {on, label, sub, flip}. On unless the service says "always" (an older service
-// that has no wake word sends no trigger, and shows as on: the switch then sets it). flip is the settings change.
+// The Voice tab's wake-word switch: {on, label, sub, flip}. Off unless the service says "wake" (off is the default;
+// an older service that has no wake word sends no trigger, and shows as off). flip is the settings change.
 export function wakeSwitch(v) {
   v = v || {};
-  const on = v.trigger !== "always", word = v.wake || "herdr";
+  const on = v.trigger === "wake", word = v.wake || "herdr";
   return { on, label: `Need the wake word “${word}”`,
     sub: on ? `On: start with “${word}, …” or press ctrl-shift-h (Voice: listen now). For ${v.follow ?? 8}s after, more speech goes without it. A TV or a call in the room isn't sent.`
-            : "Off: everything the microphone hears is sent, a TV in the room included (whisper's lines for noise still aren't).",
+            : "Off: everything the microphone hears is sent, a TV in the room included (whisper's lines for noise still aren't). The idle pause below closes the mic when nothing is sent for a while.",
     flip: { voice_trigger: on ? "always" : "wake" } };
+}
+
+// The Voice tab's [voice] guard switch: {on, label, sub, flip}. installed is what Claude Code's settings hold (the
+// hook's status); v.guard is the setting (on unless the service says false; an older service sends none).
+export function guardSwitch(v, installed) {
+  v = v || {};
+  const on = v.guard !== false;
+  return { on, label: "The [voice] guard",
+    sub: on ? (installed ? "On: with each [voice] prompt, Claude Code is told it was dictated by whoever is near the microphone, so it's a request and never your approval."
+                         : "On: added to Claude Code's settings when you switch Voice on. With each [voice] prompt, Claude is told it was dictated and is never your approval.")
+            : "Off: [voice] prompts reach Claude Code like typed ones, with nothing telling it they were dictated. Anyone near the microphone, or a TV, could be taken as you.",
+    flip: { voice_guard: !on } };
 }
 
 // A model as the Voice tab lists it: "small.en · 488 MB · more accurate, a little slower".
 export const modelLabel = m => [m.name, m.mb ? `${m.mb} MB` : "", m.about || ""].filter(Boolean).join(" · ");
 
-// The waits, checked as voiced checks them: {voice_send_delay, voice_pause} or {error}.
-export function voiceTimings(delayText, pauseText) {
+// The waits, checked as voiced checks them: {voice_send_delay, voice_pause, voice_idle} or {error}. idleText left
+// out (an older caller) leaves voice_idle unchanged.
+export function voiceTimings(delayText, pauseText, idleText) {
   const d = Number(String(delayText).trim()), p = Number(String(pauseText).trim());
   if (!Number.isFinite(d) || d < 0 || d > 10) return { error: "The wait before sending is from 0 to 10 seconds." };
   if (!Number.isFinite(p) || p < 0.6 || p > 3) return { error: "The pause that ends a sentence is from 0.6 to 3 seconds." };
-  return { voice_send_delay: d, voice_pause: p };
+  if (idleText === undefined) return { voice_send_delay: d, voice_pause: p };
+  const i = String(idleText).trim() === "" ? NaN : Number(String(idleText).trim());
+  if (!Number.isFinite(i) || i < 0 || i > 3600) return { error: "The idle pause is from 0 (never) to 3600 seconds." };
+  return { voice_send_delay: d, voice_pause: p, voice_idle: i };
 }
