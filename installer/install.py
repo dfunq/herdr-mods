@@ -14,7 +14,8 @@ What it does, and never more:
 - What it replaces is copied first to ~/.herdr-mods/backups/herdr-mods-<time>/ (not beside the mods: herdr-app runs every
   folder in mods/). It never deletes: a renamed mod or layout leaves the old one behind.
 - A mod's keys.json (the keys it suggests) is merged into herdr-app's keys.json: a key is added only when that key is
-  free and its action has no key yet, never replacing one you use, and never again once added (remove it to keep it off).
+  free (however its modifiers are written) and its action has no key in any section yet, never replacing one you use,
+  and never again once added (remove it to keep it off). The file keeps its indent.
 - It writes what it installed to mods/peerlink-version.json (the Spaces list and the Settings window read it).
 plugins/, logs, jsconfig.json and editor types are never copied.
 """
@@ -82,6 +83,34 @@ def record_path():
     return path
 
 
+# Modifier spellings that mean the same key, so shift-ctrl-s and ctrl-shift-s are one chord.
+MODIFIER_NAMES = {"control": "ctrl", "command": "cmd", "super": "cmd", "option": "alt", "opt": "alt"}
+
+
+def chord(key):
+    """A key with its modifiers in one order and spelling: "Shift-Ctrl-S" and "ctrl-shift-s" give the same chord.
+    The last part is the key itself, so "cmd--" is cmd and minus."""
+    k = key.strip().lower()
+    if k.endswith("--"):
+        mods, base = k[:-2], "-"
+    elif "-" in k[:-1]:
+        mods, base = k.rsplit("-", 1)
+    else:
+        return k
+    names = sorted({MODIFIER_NAMES.get(m, m) for m in mods.split("-") if m})
+    return "-".join(names + [base])
+
+
+def json_indent(raw):
+    """The indent a JSON file is written with (spaces or a tab), or None for one written on a single line."""
+    for line in raw.splitlines()[1:]:
+        stripped = line.lstrip(" \t")
+        if stripped and stripped != line:
+            lead = line[:len(line) - len(stripped)]
+            return "\t" if lead.startswith("\t") else len(lead)
+    return None
+
+
 def merge_keys(src, app, back_up):
     """Adds each mod's suggested keys (mods/<name>/keys.json) to herdr-app's keys.json where the key is free and the
     action has no key yet. Returns (added ["section key -> action"], notes)."""
@@ -118,6 +147,8 @@ def merge_keys(src, app, back_up):
             done = set(json.load(fh))
     except (OSError, ValueError, TypeError):
         done = set()
+    # An action bound anywhere (any section) already has a key; a chord is taken in its section however it's spelled.
+    bound = {a for sec in mine.values() if isinstance(sec, dict) for a in sec.values()}
     added = []
     for section, key, action in wanted:
         tag = f"{section}/{key}"
@@ -125,9 +156,10 @@ def merge_keys(src, app, back_up):
         if tag in done or (sec is not None and not isinstance(sec, dict)):
             continue
         sec = mine.setdefault(section, {})
-        if key in sec or action in sec.values():
+        if action in bound or chord(key) in {chord(k) for k in sec}:
             continue
         sec[key] = action
+        bound.add(action)
         done.add(tag)
         added.append(f"{section} {key} -> {action}")
     if not added:
@@ -135,8 +167,10 @@ def merge_keys(src, app, back_up):
     back_up(path)
     tmp = f"{path}.herdr-mods-{os.getpid()}"
     with open(tmp, "w") as fh:
-        json.dump(mine, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
+        # Written back with the file's own indent and final newline (a backup of the original is kept).
+        json.dump(mine, fh, indent=json_indent(raw), ensure_ascii=False)
+        if raw.endswith("\n"):
+            fh.write("\n")
     os.replace(tmp, path)
     try:
         os.makedirs(state_home(), exist_ok=True)
