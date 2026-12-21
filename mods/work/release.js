@@ -5,17 +5,17 @@ export const DEFAULT_HEAD = "dev", DEFAULT_BASE = "main";
 const BRANCH = /^[^\s~^:?*[\\]+$/;
 const ok = b => typeof b === "string" && BRANCH.test(b) && !b.startsWith("-") && !b.includes("..");
 
-// "dev → main", "dev->main", "dev...main" or "dev main" as {head, base}; "" is null (use the default); anything else is
-// {error}.
-export function parsePair(text) {
-  const s = String(text ?? "").trim();
-  if (!s) return null;
-  const parts = s.split(/\s*(?:→|->|=>|\.{2,3})\s*|\s+/).filter(Boolean);
-  if (parts.length !== 2 || !ok(parts[0]) || !ok(parts[1])) return { error: "Write it as head → base, e.g. dev → main." };
-  if (parts[0] === parts[1]) return { error: "Head and base must be different branches." };
-  return { head: parts[0], base: parts[1] };
+// A pair from the settings' two fields, head and base: both empty is null (use the default); one empty or a bad name
+// is {error}. Two plain fields, so nobody has to type an arrow.
+export function pairFromFields(head, base) {
+  const h = String(head ?? "").trim(), b = String(base ?? "").trim();
+  if (!h && !b) return null;
+  if (!h || !b) return { error: "Fill in both branches, or leave both empty for dev and main." };
+  if (!ok(h) || !ok(b)) return { error: "That isn't a branch name." };
+  if (h === b) return { error: "Head and base must be different branches." };
+  return { head: h, base: b };
 }
-export const formatPair = p => p ? `${p.head} → ${p.base}` : "";
+export const formatPair = p => p ? `${p.head} -> ${p.base}` : "";
 
 // The saved pairs, kept only where they are well formed.
 export function releaseCfg(saved) {
@@ -27,11 +27,22 @@ export function releaseCfg(saved) {
   return out;
 }
 
-// The settings fields' text per repo → what to save: valid pairs only. Returns {save, errors: {repo: message}}.
-export function pairsToSave(texts) {
+// Repos whose release watch is switched off (shared "github.release.off"): well-formed names only, as a Set. They
+// stay watched elsewhere; only the Releases view skips them.
+export function releaseOff(saved) {
+  return new Set((Array.isArray(saved) ? saved : []).filter(r => typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r)));
+}
+// The repos the Releases view shows and fetches: watched ones not switched off, and how many were left out.
+export function releaseRepos(repos, off) {
+  const shown = (repos || []).filter(r => !off.has(r));
+  return { shown, hidden: (repos || []).length - shown.length };
+}
+
+// The settings fields per repo ({head, base} text) → what to save: valid pairs only. Returns {save, errors: {repo: message}}.
+export function pairsToSave(fields) {
   const save = {}, errors = {};
-  for (const [repo, text] of Object.entries(texts || {})) {
-    const p = parsePair(text);
+  for (const [repo, f] of Object.entries(fields || {})) {
+    const p = pairFromFields(f?.head, f?.base);
     if (!p) continue;
     if (p.error) errors[repo] = p.error; else save[repo] = p;
   }
