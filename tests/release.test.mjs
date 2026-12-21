@@ -1,27 +1,23 @@
 // The GitHub tab's Releases view (pure parts): node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { newestPages, parsePair, formatPair, releaseCfg, pairsToSave, wantedPair, resolvePair, parseCompare, commitKeys, comparePath, compareUrl, releaseState, releasePR, sortReleases } from "../mods/work/release.js";
+import { newestPages, pairFromFields, formatPair, releaseCfg, pairsToSave, wantedPair, resolvePair, parseCompare, commitKeys, comparePath, compareUrl, releaseState, releasePR, sortReleases, releaseOff, releaseRepos } from "../mods/work/release.js";
 
-test("a branch pair reads in the usual spellings", () => {
-  for (const s of ["dev → main", "dev->main", "dev -> main", "dev...main", "dev..main", "dev main", "  dev  →  main  "]) {
-    assert.deepEqual(parsePair(s), { head: "dev", base: "main" }, s);
-  }
-  assert.deepEqual(parsePair("release/2.0 → main"), { head: "release/2.0", base: "main" });
-  assert.equal(parsePair(""), null);
-  assert.equal(parsePair("   "), null);
-  assert.equal(parsePair(undefined), null);
+test("the two branch fields make a pair; both empty means the default", () => {
+  assert.deepEqual(pairFromFields("dev", "main"), { head: "dev", base: "main" });
+  assert.deepEqual(pairFromFields("  release/2.0 ", " main"), { head: "release/2.0", base: "main" });
+  assert.equal(pairFromFields("", ""), null);
+  assert.equal(pairFromFields(undefined, "  "), null);
 });
 
-test("a malformed pair is an error, not a guess", () => {
-  for (const s of ["dev", "dev → main → prod", "dev → dev", "-x → main", "de~v → main", "dev → ma:in"]) {
-    assert.ok(parsePair(s)?.error, s);
+test("a half-filled or malformed pair is an error, not a guess", () => {
+  for (const [h, b] of [["dev", ""], ["", "main"], ["dev", "dev"], ["-x", "main"], ["de~v", "main"], ["dev", "ma:in"], ["dev main", "x"]]) {
+    assert.ok(pairFromFields(h, b)?.error, `${h}|${b}`);
   }
 });
 
-test("formatPair writes what parsePair reads", () => {
-  assert.equal(formatPair({ head: "dev", base: "main" }), "dev → main");
-  assert.deepEqual(parsePair(formatPair({ head: "staging", base: "prod" })), { head: "staging", base: "prod" });
+test("formatPair shows a pair without the arrow character", () => {
+  assert.equal(formatPair({ head: "dev", base: "main" }), "dev -> main");
   assert.equal(formatPair(null), "");
 });
 
@@ -33,7 +29,7 @@ test("saved pairs keep only well-formed entries", () => {
 });
 
 test("the settings fields save valid pairs, skip empty ones and report the rest", () => {
-  const { save, errors } = pairsToSave({ "o/a": "staging → main", "o/b": "", "o/c": "nope" });
+  const { save, errors } = pairsToSave({ "o/a": { head: "staging", base: "main" }, "o/b": { head: "", base: "" }, "o/c": { head: "nope", base: "" } });
   assert.deepEqual(save, { "o/a": { head: "staging", base: "main" } });
   assert.deepEqual(Object.keys(errors), ["o/c"]);
 });
@@ -114,4 +110,16 @@ test("the newest commits come from the compare's last pages", () => {
   assert.deepEqual(newestPages(101), [1, 2]);
   assert.deepEqual(newestPages(3185), [31, 32]);
   assert.equal(comparePath("o/a", "main", "dev", 32), "repos/o/a/compare/main...dev?per_page=100&page=32");
+});
+
+test("the release-off list keeps well-formed repo names only", () => {
+  assert.deepEqual([...releaseOff(["o/a", "bad", 3, "o/b.js"])], ["o/a", "o/b.js"]);
+  assert.equal(releaseOff(null).size, 0);
+  assert.equal(releaseOff({ "o/a": 1 }).size, 0);
+});
+
+test("repos switched off leave the Releases view and are counted", () => {
+  assert.deepEqual(releaseRepos(["o/a", "o/b", "o/c"], new Set(["o/b", "o/z"])), { shown: ["o/a", "o/c"], hidden: 1 });
+  assert.deepEqual(releaseRepos([], new Set(["o/a"])), { shown: [], hidden: 0 });
+  assert.deepEqual(releaseRepos(undefined, new Set()), { shown: [], hidden: 0 });
 });

@@ -10,7 +10,7 @@ import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResu
 import { runVoice } from "./voice-source.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
-import { PAGE, newestPages, releaseCfg, wantedPair, resolvePair, parseCompare, comparePath, compareUrl, releaseState, releasePR, sortReleases, commitKeys, formatPair, pairsToSave } from "./release.js";
+import { PAGE, newestPages, releaseCfg, wantedPair, resolvePair, parseCompare, comparePath, compareUrl, releaseState, releasePR, sortReleases, commitKeys, formatPair, pairsToSave, releaseOff, releaseRepos } from "./release.js";
 
 export const GH_ICON = "mods/work/icons/github.svg";
 // Only web and mail links are handed to the system: ticket and PR text can carry any link.
@@ -182,7 +182,7 @@ async function releaseFor(repo, cfg) {
   const cmp = parseCompare({ ...body, commits: pages.flatMap(p => p.commits || []).slice(-PAGE) });
   return { ...row, ...cmp, url: cmp.url || row.url };
 }
-const relSeen = () => JSON.stringify([shared("github.release") || {}, watched() || null]);
+const relSeen = () => JSON.stringify([shared("github.release") || {}, shared("github.release.off") || [], watched() || null]);
 
 export function installGithub(P) {
   P.ghInit = function (cx) {
@@ -342,8 +342,8 @@ export function installGithub(P) {
 
   // ---- Releases view: per watched repo, head → base (release.js) ----
   P.relLoad = function (cx) {
-    const seq = this.ghSeq = (this.ghSeq || 0) + 1, repos = this.ghRepos();
-    this.ghLoadedAt = Date.now(); this.relSeenAt = relSeen();
+    const seq = this.ghSeq = (this.ghSeq || 0) + 1, { shown: repos, hidden } = releaseRepos(this.ghRepos(), releaseOff(shared("github.release.off")));
+    this.ghLoadedAt = Date.now(); this.relSeenAt = relSeen(); this.relHidden = hidden;
     cx.spawn(async cx => {
       this.ghLoading = true; cx.notify();
       const cfg = releaseCfg(shared("github.release"));
@@ -405,12 +405,18 @@ export function installGithub(P) {
         .child(this.action("gh-pick", "Choose repos to watch", () => this.openGhSettings("github"), true));
     }
     if (!this.releases) return div().p(12).text_size(12).text_color(t.dim).child("Loading…");
+    const hidden = this.relHidden || 0, hiddenLine = `Release watch off for ${hidden} repo${hidden === 1 ? "" : "s"}`;
+    if (!this.releases.length) {
+      return v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
+        .child(div().child("Release watch is off for every watched repo."))
+        .child(this.action("rel-on", "Turn it on in settings", () => this.openGhSettings("github"), true));
+    }
     const keys = linkCfg().keys;
     const rows = sortReleases(this.releases.map(r => ({ ...r, state: releaseState(r) })));
     return v_flex().px(4).pt(4).pb(8).gap(2)
       .children(rows.map(r => this.relRow(r, keys)))
       .child(div().id("rel-settings").px(8).pt(8).text_size(10.5).text_color(t.dim).truncate().hover(s => s.text_color(t.accent))
-        .on_click(() => this.openGhSettings("github")).child("Branches per repo: Work settings › GitHub"));
+        .on_click(() => this.openGhSettings("github")).child(`${hidden ? `${hiddenLine} · ` : ""}Branches per repo: Work settings › GitHub`));
   };
 
   P.ghBody = function () {
@@ -693,7 +699,7 @@ export function installGithub(P) {
     this.maxInput.set_value(String(jiraMax()));
     this.addInput = InputState.new({ placeholder: "owner/repo" });
     this.addInput.on("submit", (_e, cx) => this.addRepo(cx));
-    this.relInputs = new Map(); this.relErrors = {};
+    this.relInputs = new Map(); this.relErrors = {}; this.relOff = releaseOff(shared("github.release.off"));
     this.relInputsFor(this.watchSel);
     this.ssInputs = new Map();
     this.ssInputsInit();
@@ -976,15 +982,18 @@ export function installGithub(P) {
         .border_color(run.ok ? t.border : t.blocked)
         .children((run.lines || []).map(l => div().text_size(11.5).text_color(run.ok ? t.foreground : t.blocked).child(l)))));
   };
-  // One branch-pair field per watched repo, made outside render (herdr refuses InputState.new while drawing).
+  // Two branch fields (head, base) per watched repo, made outside render (herdr refuses InputState.new while drawing).
   P.relInputsFor = function (repos) {
     const cfg = releaseCfg(shared("github.release"));
     for (const repo of repos) {
       if (this.relInputs.has(repo)) continue;
-      const input = InputState.new({ placeholder: "dev → main" });
-      input.set_value(formatPair(cfg[repo]));
-      input.on("change", (_e, cx) => { if (this.relErrors[repo]) { delete this.relErrors[repo]; cx.notify(); } });
-      this.relInputs.set(repo, input);
+      const field = (placeholder, value) => {
+        const input = InputState.new({ placeholder });
+        input.set_value(value || "");
+        input.on("change", (_e, cx) => { if (this.relErrors[repo]) { delete this.relErrors[repo]; cx.notify(); } });
+        return input;
+      };
+      this.relInputs.set(repo, { head: field("dev", cfg[repo]?.head), base: field("main", cfg[repo]?.base) });
     }
   };
   P.addRepo = function (cx) {
@@ -1074,23 +1083,28 @@ export function installGithub(P) {
           .child(this.action("w-add", "Add", cx => this.addRepo(cx), false)))
         .child(div().h(18))
         .child(heading("RELEASE BRANCHES"))
-        .child(note("The Releases view shows what each watched repo's head branch has that its base doesn't, written head → base. Empty means dev → main, or dev → the repo's default branch when it has no main."))
+        .child(note("The Releases view shows what each watched repo's head branch has that its base branch doesn't. Leave both empty for dev and main (or the repo's default branch when it has no main). Switch a repo off to leave it out of the Releases view; it stays watched."))
         .children([...this.watchSel].sort().filter(r => this.relInputs.has(r)).map(repo => v_flex().pb(4)
           .child(h_flex().px(4).gap(8).items_center()
             .child(div().w(150).flex_none().text_size(12.5).truncate().child(repo.split("/")[1]))
-            .child(h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(this.relErrors[repo] ? t.blocked : t.input).bg(t.background).items_center()
-              .child(Input.new(this.relInputs.get(repo)).flex_1().h_full().text_size(12).text_color(t.foreground))))
+            .when(!this.relOff.has(repo), el => el.children(["head", "base"].flatMap((k, i) => [
+              ...(i ? [div().flex_none().text_size(11).text_color(t.dim).child("into")] : []),
+              h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(this.relErrors[repo] ? t.blocked : t.input).bg(t.background).items_center()
+                .child(Input.new(this.relInputs.get(repo)[k]).flex_1().h_full().text_size(12).text_color(t.foreground))])))
+            .when(this.relOff.has(repo), el => el.child(div().flex_1().h(28).flex().items_center().text_size(12).text_color(t.dim).child("Release watch off")))
+            .child(toggle(`rel-on-${repo}`, !this.relOff.has(repo), () => { this.relOff.has(repo) ? this.relOff.delete(repo) : this.relOff.add(repo); delete this.relErrors[repo]; })))
           .when(!!this.relErrors[repo], el => el.child(div().pl(162).pt(2).text_size(11).text_color(t.blocked).child(this.relErrors[repo])))));
     }
     const saveAll = cx => {
       const texts = {};
-      for (const repo of this.watchSel) if (this.relInputs.has(repo)) texts[repo] = this.relInputs.get(repo).value();
+      for (const repo of this.watchSel) if (this.relInputs.has(repo) && !this.relOff.has(repo)) { const f = this.relInputs.get(repo); texts[repo] = { head: f.head.value(), base: f.base.value() }; }
       const { save, errors } = pairsToSave(texts);
       if (Object.keys(errors).length) { this.relErrors = errors; this.stTab = "github"; cx.notify(); return; }
       // Pairs of repos not watched now are kept, so watching one again brings its pair back.
       const pairs = releaseCfg(shared("github.release"));
       for (const repo of Object.keys(texts)) delete pairs[repo];
       setShared("github.release", { ...pairs, ...save });
+      setShared("github.release.off", [...this.relOff].sort());
       setShared("link", { on: this.linkSet.on, keys: this.keysInput.value().split(/[\s,]+/).map(k => k.trim().toUpperCase()).filter(Boolean) });
       setShared("github.watch", [...this.watchSel].sort());
       setShared("jira.send", { ...(shared("jira.send") || {}), agent: this.defAgent });
