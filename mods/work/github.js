@@ -10,6 +10,7 @@ import { STAMP, parseStamp, clonePath, installerCommand, checkCommand, parseResu
 import { runVoice } from "./voice-source.js";
 import * as fs from "fs/promises";
 import { mergeInfo, mergeArgs, confirmText, pickMethod, method, checkList } from "./merge.js";
+import { PAGE, newestPages, releaseCfg, wantedPair, resolvePair, parseCompare, comparePath, compareUrl, releaseState, releasePR, sortReleases, commitKeys, formatPair, pairsToSave } from "./release.js";
 
 export const GH_ICON = "mods/work/icons/github.svg";
 // Only web and mail links are handed to the system: ticket and PR text can carry any link.
@@ -40,6 +41,7 @@ export const liveAgents = () => {
   return listAgents({ herdrAgents, terminals: all, agentNames, treeNames });
 };
 const ago = iso => {
+  if (!iso || isNaN(Date.parse(iso))) return "";
   const m = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
   return m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
@@ -144,7 +146,7 @@ export const tabOrder = (key, names) => {
   const saved = shared(key), keep = Array.isArray(saved) ? saved.filter((n, i) => names.includes(n) && saved.indexOf(n) === i) : [];
   return [...keep, ...names.filter(n => !keep.includes(n))];
 };
-const GH_VIEWS = ["mine", "watched"], GH_KINDS = ["pr", "issue"];
+const GH_VIEWS = ["mine", "watched", "releases"], GH_KINDS = ["pr", "issue"];
 // How many tickets the Jira list fetches at most (shared "jira.max"): 50 until changed in Settings, 1 to 500.
 export const JIRA_MAX_CAP = 500;
 export const clampMax = n => Math.min(JIRA_MAX_CAP, Math.max(1, Math.round(Number(n)) || 50));
@@ -155,6 +157,32 @@ export const enabled = name => {
   try { options = layoutOptions() || {}; chosen = (settings()?.layouts || {})[shared("layout")] || {}; } catch {}
   return integrationOn(name, { options, chosen, legacy: shared("integrations") });
 };
+
+// One watched repo's release status: its head → base pair (release.js), the open PR between them and GitHub's compare.
+async function releaseFor(repo, cfg) {
+  const [owner, name] = repo.split("/"), want = wantedPair(repo, cfg);
+  const d = await gql(`query($o:String!,$n:String!,$h:String!,$b:String!,$hn:String!){repository(owner:$o,name:$n){
+    defaultBranchRef{name} head: ref(qualifiedName:$h){name} base: ref(qualifiedName:$b){name}
+    pullRequests(states:OPEN,headRefName:$hn,first:20){nodes{number title url isDraft baseRefName}}}}`,
+    { o: owner, n: name, h: `refs/heads/${want.head}`, b: `refs/heads/${want.base}`, hn: want.head });
+  const r = d.repository;
+  if (!r) throw new Error(`No repo ${repo}.`);
+  const pair = resolvePair(want, { hasHead: !!r.head, hasBase: !!r.base, defaultBranch: r.defaultBranchRef?.name });
+  const row = { repo, ...pair, pr: releasePR(r.pullRequests?.nodes, pair.base), url: compareUrl(repo, pair.base, pair.head) };
+  if (pair.missing) return row;
+  const page = async n => {
+    const c = await exec("gh", ["api", comparePath(repo, pair.base, pair.head, n)], { timeout: 30000 });
+    let body = null;
+    try { body = JSON.parse(c.stdout); } catch {}
+    if (c.code !== 0 || !body || body.message) throw new Error(String(body?.message || c.stderr || "gh api failed").trim());
+    return body;
+  };
+  const body = await page(1), nums = newestPages(body.total_commits);
+  const pages = await Promise.all(nums.map(n => n === 1 ? body : page(n)));
+  const cmp = parseCompare({ ...body, commits: pages.flatMap(p => p.commits || []).slice(-PAGE) });
+  return { ...row, ...cmp, url: cmp.url || row.url };
+}
+const relSeen = () => JSON.stringify([shared("github.release") || {}, watched() || null]);
 
 export function installGithub(P) {
   P.ghInit = function (cx) {
@@ -170,6 +198,8 @@ export function installGithub(P) {
     cx.spawn(async cx => { this.ghCandidates = await localRepos(); this.ghLoad(cx); });
     // Polls only while the window shows; a tick soon after it comes back catches up.
     cx.timer.every(15000, cx => { if (this.tool === "github" && shown() && Date.now() - (this.ghLoadedAt || 0) >= 180000) this.ghLoad(cx); });
+    // Releases follows a change to the branch pairs or watched repos made in Work settings.
+    cx.timer.every(2000, cx => { if (this.tool === "github" && this.ghView === "releases" && shown() && this.relSeenAt && relSeen() !== this.relSeenAt) this.ghLoad(cx); });
   };
 
   P.ghRepos = function () { return watched() || this.ghCandidates || []; };
@@ -207,6 +237,7 @@ export function installGithub(P) {
 
   P.ghLoad = function (cx) {
     if (!enabled("github")) return;
+    if (this.ghView === "releases") return this.relLoad(cx);
     // Only the newest request may fill the list: an older, slower answer is for a tab or search already left.
     const seq = this.ghSeq = (this.ghSeq || 0) + 1, issues = this.ghKind === "issue";
     this.ghLoadedAt = Date.now();
@@ -309,8 +340,82 @@ export function installGithub(P) {
           .child(div().flex_1().min_w(0).text_size(10.5).text_color(t.dim).truncate().child(`${pr.headRefName} → ${pr.baseRefName}`))));
   };
 
+  // ---- Releases view: per watched repo, head → base (release.js) ----
+  P.relLoad = function (cx) {
+    const seq = this.ghSeq = (this.ghSeq || 0) + 1, repos = this.ghRepos();
+    this.ghLoadedAt = Date.now(); this.relSeenAt = relSeen();
+    cx.spawn(async cx => {
+      this.ghLoading = true; cx.notify();
+      const cfg = releaseCfg(shared("github.release"));
+      const rows = await Promise.all(repos.map(repo => releaseFor(repo, cfg).catch(e => ({ repo, ...wantedPair(repo, cfg), error: String(e?.message || e) }))));
+      if (seq !== this.ghSeq) return;
+      this.releases = rows; this.ghLoading = false; this.ghAt = new Date();
+      cx.notify();
+    });
+  };
+  P.relRow = function (r, keys) {
+    const t = theme(), st = r.state, col = { yellow: YELLOW, green: GREEN, red: RED, grey: GREY }[st.tone] || GREY;
+    const [owner, name] = r.repo.split("/"), commits = r.commits || [];
+    const canOpen = !r.error && !r.missing && commits.length > 0, open = canOpen && this.relOpen?.has(r.repo);
+    const commitRow = c => {
+      const ks = commitKeys(c.message, keys);
+      return v_flex().id(`relc-${r.repo}-${c.sha}`).px(6).py(4).gap(2).rounded(5).text_size(11)
+        .hover(s => s.bg(t.hover)).on_click(() => openUrl(c.url))
+        .child(h_flex().gap(7).items_center()
+          .child(div().flex_none().text_color(t.accent).font_semibold().child(c.short))
+          .child(div().flex_1().min_w(0).text_color(t.foreground).truncate().child(c.title)))
+        .child(h_flex().pl(52).gap(6).items_center().text_size(10.5).text_color(t.dim)
+          .children(ks.slice(0, 3).map(k => div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10).text_color(t.muted).child(k)))
+          .child(div().min_w(0).truncate().child(c.author))
+          .child(div().flex_none().child(ago(c.date))));
+    };
+    return v_flex()
+      .child(h_flex().id(`rel-${r.repo}`).items_stretch().rounded(6).hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { if (!canOpen) return; this.relOpen ||= new Set(); open ? this.relOpen.delete(r.repo) : this.relOpen.add(r.repo); cx.notify(); })
+        .child(div().w(3).my(6).flex_none().rounded(2).bg(col))
+        .child(v_flex().flex_1().min_w(0).pl(9).pr(8).py(7).gap(3)
+          .child(h_flex().gap(6).items_center().text_size(11)
+            .child(div().w(10).flex_none().text_size(10).text_color(t.dim).child(canOpen ? (open ? "▾" : "▸") : ""))
+            .child(div().flex_none().max_w(200).text_size(12.5).font_semibold().text_color(t.foreground).truncate().child(name))
+            .child(div().flex_1().min_w(0).text_size(10.5).text_color(t.dim).truncate().child(owner))
+            .child(div().flex_none().child(chip({ label: st.label, color: col })))
+            .child(div().id(`relo-${r.repo}`).text_size(10.5).text_color(t.dim).hover(s => s.text_color(t.accent))
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click((_e, cx) => { cx.stop_propagation(); openUrl(r.missing || r.error ? `https://github.com/${r.repo}/branches` : r.url); }).child("↗")))
+          .child(h_flex().pl(16).gap(8).items_center().text_size(10.5)
+            .child(div().flex_none().text_color(t.muted).child(formatPair(r)))
+            .child(div().flex_1().min_w(0).text_color(r.error ? t.blocked : t.dim).truncate().child(st.detail)))
+          .when(!!r.pr, el => el.child(h_flex().id(`relpr-${r.repo}`).ml(16).gap(6).items_center().text_size(11)
+            .hover(s => s.underline())
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); this.openPR(r.repo, r.pr.number); })
+            .child(div().flex_none().text_color(t.accent).font_semibold().child(`PR #${r.pr.number}`))
+            .when(!!r.pr.isDraft, el => el.child(chip({ label: "Draft", color: GREY })))
+            .child(div().flex_1().min_w(0).text_color(t.muted).truncate().child(r.pr.title))))))
+      .when(open, el => el.child(v_flex().pl(28).pr(6).pb(6).gap(1)
+        .children(commits.map(commitRow))
+        .when((r.total || 0) > commits.length, el => el.child(div().px(6).py(4).text_size(10.5).text_color(t.dim)
+          .child(`Showing ${commits.length} of ${r.total}. ↗ shows them all.`)))));
+  };
+  P.relBody = function () {
+    const t = theme();
+    if (!this.ghRepos().length) {
+      return v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
+        .child(div().child("No watched repos yet."))
+        .child(this.action("gh-pick", "Choose repos to watch", () => this.openGhSettings("github"), true));
+    }
+    if (!this.releases) return div().p(12).text_size(12).text_color(t.dim).child("Loading…");
+    const keys = linkCfg().keys;
+    const rows = sortReleases(this.releases.map(r => ({ ...r, state: releaseState(r) })));
+    return v_flex().px(4).pt(4).pb(8).gap(2)
+      .children(rows.map(r => this.relRow(r, keys)))
+      .child(div().id("rel-settings").px(8).pt(8).text_size(10.5).text_color(t.dim).truncate().hover(s => s.text_color(t.accent))
+        .on_click(() => this.openGhSettings("github")).child("Branches per repo: Work settings › GitHub"));
+  };
+
   P.ghBody = function () {
     const t = theme();
+    if (this.ghView === "releases") return this.relBody();
     if (this.ghError === "no-repos") {
       return v_flex().p(14).gap(10).text_size(12).text_color(t.muted)
         .child(div().child("No watched repos yet."))
@@ -350,23 +455,23 @@ export function installGithub(P) {
         .child(svg(GH_ICON).w(16).h(16).flex_none().text_color(t.foreground))
         .child(div().pl(2).font_semibold().text_size(13).child("GitHub"))
         .child(div().w(6))
-        .children(this.tabRow("gh.tabs.order", { mine: "Mine", watched: "Watched" }, name => !this.ghQuery && this.ghView === name,
+        .children(this.tabRow("gh.tabs.order", { mine: "Mine", watched: "Watched", releases: "Releases" }, name => (name === "releases" || !this.ghQuery) && this.ghView === name,
           (name, cx) => { this.ghView = name; this.ghLoad(cx); }))
         .child(div().flex_1())
         .child(div().text_size(10.5).text_color(t.dim).child(this.ghLoading ? "…" : at))
         .child(this.icon("gh-refresh", "↻", cx => this.ghLoad(cx), { size: 17 })))
-      .child(h_flex().px(10).pt(6).flex_none().gap(4).items_center()
+      .when(this.ghView !== "releases", el => el.child(h_flex().px(10).pt(6).flex_none().gap(4).items_center()
         .children(this.tabRow("gh.kinds.order", { pr: "Pull requests", issue: "Issues" }, name => this.ghKind === name,
-          (name, cx) => { this.ghKind = name; this.ghLoad(cx); })))
-      .child(h_flex().px(10).py(6).flex_none().child(
+          (name, cx) => { this.ghKind = name; this.ghLoad(cx); }))))
+      .when(this.ghView !== "releases", el => el.child(h_flex().px(10).py(6).flex_none().child(
         h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
           .child(Input.new(this.ghInput).flex_1().h_full().text_size(12).text_color(t.foreground))
           .when(!!this.ghHasText || !!this.ghQuery, el => el.child(div().id("gh-clear").w(20).h(20).flex_none().flex().items_center().justify_center()
             .rounded(10).text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { this.ghInput.set_value(""); this.ghHasText = false; if (this.ghQuery) { this.ghQuery = ""; this.ghLoad(cx); } else cx.notify(); })
-            .child("✕")))))
-      .when(!!this.ghRepo, el => el.child(h_flex().id("gh-repo").mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6).bg(t.surface)
+            .child("✕"))))))
+      .when(!!this.ghRepo && this.ghView !== "releases", el => el.child(h_flex().id("gh-repo").mx(10).mb(6).px(10).py(6).gap(8).items_center().rounded(6).bg(t.surface)
         .border(1).border_color(t.border).hover(s => s.bg(t.hover)).on_click(() => openUrl(`https://github.com/${this.ghRepo}`))
         .child(svg(GH_ICON).w(14).h(14).text_color(t.foreground))
         .child(div().flex_1().text_size(12).font_semibold().child(this.ghRepo))
@@ -588,6 +693,8 @@ export function installGithub(P) {
     this.maxInput.set_value(String(jiraMax()));
     this.addInput = InputState.new({ placeholder: "owner/repo" });
     this.addInput.on("submit", (_e, cx) => this.addRepo(cx));
+    this.relInputs = new Map(); this.relErrors = {};
+    this.relInputsFor(this.watchSel);
     this.ssInputs = new Map();
     this.ssInputsInit();
     if (checking()) return;
@@ -601,6 +708,7 @@ export function installGithub(P) {
       cx.notify();
       this.cands = await localRepos();
       if (!this.watchSet) this.watchSel = new Set(this.cands);
+      this.relInputsFor(this.watchSel);
       cx.notify();
     });
   };
@@ -868,9 +976,20 @@ export function installGithub(P) {
         .border_color(run.ok ? t.border : t.blocked)
         .children((run.lines || []).map(l => div().text_size(11.5).text_color(run.ok ? t.foreground : t.blocked).child(l)))));
   };
+  // One branch-pair field per watched repo, made outside render (herdr refuses InputState.new while drawing).
+  P.relInputsFor = function (repos) {
+    const cfg = releaseCfg(shared("github.release"));
+    for (const repo of repos) {
+      if (this.relInputs.has(repo)) continue;
+      const input = InputState.new({ placeholder: "dev → main" });
+      input.set_value(formatPair(cfg[repo]));
+      input.on("change", (_e, cx) => { if (this.relErrors[repo]) { delete this.relErrors[repo]; cx.notify(); } });
+      this.relInputs.set(repo, input);
+    }
+  };
   P.addRepo = function (cx) {
     const v = this.addInput.value().trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$|\/$/g, "");
-    if (/^[\w.-]+\/[\w.-]+$/.test(v)) { this.watchSel.add(v); this.extra = [...new Set([...(this.extra || []), v])]; this.addInput.set_value(""); }
+    if (/^[\w.-]+\/[\w.-]+$/.test(v)) { this.watchSel.add(v); this.relInputsFor([v]); this.extra = [...new Set([...(this.extra || []), v])]; this.addInput.set_value(""); }
     cx.notify();
   };
   P.renderGhSettings = function () {
@@ -936,7 +1055,7 @@ export function installGithub(P) {
       const row = repo => {
         const on = this.watchSel.has(repo);
         return h_flex().id(`w-${repo}`).px(8).py(5).gap(8).items_center().rounded(5).hover(s => s.bg(t.hover))
-          .on_click((_e, cx) => { on ? this.watchSel.delete(repo) : this.watchSel.add(repo); cx.notify(); })
+          .on_click((_e, cx) => { on ? this.watchSel.delete(repo) : (this.watchSel.add(repo), this.relInputsFor([repo])); cx.notify(); })
           .child(div().w(14).h(14).flex_none().rounded(3).border(1).border_color(on ? t.accent : t.input)
             .when(on, el => el.bg(t.accent)).flex().items_center().justify_center()
             .text_size(10).text_color(t.accent_foreground).child(on ? "✓" : ""))
@@ -946,15 +1065,32 @@ export function installGithub(P) {
       body = v_flex()
         .child(h_flex().px(4).pb(8).gap(12).text_size(11.5)
           .child(div().flex_1().text_size(11).font_semibold().text_color(t.dim).child(`WATCHED REPOS · ${this.watchSel.size}`))
-          .child(div().id("w-all").text_color(t.accent).on_click((_e, cx) => { list.forEach(r => this.watchSel.add(r)); cx.notify(); }).child("All"))
+          .child(div().id("w-all").text_color(t.accent).on_click((_e, cx) => { list.forEach(r => this.watchSel.add(r)); this.relInputsFor(list); cx.notify(); }).child("All"))
           .child(div().id("w-none").text_color(t.accent).on_click((_e, cx) => { this.watchSel.clear(); cx.notify(); }).child("None")))
         .children(this.cands ? list.map(row) : [div().p(8).text_size(12).text_color(t.dim).child("Finding repos…")])
         .child(h_flex().pt(10).gap(8).items_center()
           .child(h_flex().flex_1().h(30).px(8).rounded(6).border(1).border_color(t.input).bg(t.background).items_center()
             .child(Input.new(this.addInput).flex_1().h_full().text_size(12).text_color(t.foreground)))
-          .child(this.action("w-add", "Add", cx => this.addRepo(cx), false)));
+          .child(this.action("w-add", "Add", cx => this.addRepo(cx), false)))
+        .child(div().h(18))
+        .child(heading("RELEASE BRANCHES"))
+        .child(note("The Releases view shows what each watched repo's head branch has that its base doesn't, written head → base. Empty means dev → main, or dev → the repo's default branch when it has no main."))
+        .children([...this.watchSel].sort().filter(r => this.relInputs.has(r)).map(repo => v_flex().pb(4)
+          .child(h_flex().px(4).gap(8).items_center()
+            .child(div().w(150).flex_none().text_size(12.5).truncate().child(repo.split("/")[1]))
+            .child(h_flex().flex_1().h(28).px(8).rounded(6).border(1).border_color(this.relErrors[repo] ? t.blocked : t.input).bg(t.background).items_center()
+              .child(Input.new(this.relInputs.get(repo)).flex_1().h_full().text_size(12).text_color(t.foreground))))
+          .when(!!this.relErrors[repo], el => el.child(div().pl(162).pt(2).text_size(11).text_color(t.blocked).child(this.relErrors[repo])))));
     }
-    const saveAll = () => {
+    const saveAll = cx => {
+      const texts = {};
+      for (const repo of this.watchSel) if (this.relInputs.has(repo)) texts[repo] = this.relInputs.get(repo).value();
+      const { save, errors } = pairsToSave(texts);
+      if (Object.keys(errors).length) { this.relErrors = errors; this.stTab = "github"; cx.notify(); return; }
+      // Pairs of repos not watched now are kept, so watching one again brings its pair back.
+      const pairs = releaseCfg(shared("github.release"));
+      for (const repo of Object.keys(texts)) delete pairs[repo];
+      setShared("github.release", { ...pairs, ...save });
       setShared("link", { on: this.linkSet.on, keys: this.keysInput.value().split(/[\s,]+/).map(k => k.trim().toUpperCase()).filter(Boolean) });
       setShared("github.watch", [...this.watchSel].sort());
       setShared("jira.send", { ...(shared("jira.send") || {}), agent: this.defAgent });
