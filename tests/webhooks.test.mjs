@@ -1,7 +1,7 @@
 // Webhooks for agents waiting at a prompt: node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTarget, problem, webhookCfg, blockedCount, look, sender, HOLD_MS, RESEND_MS } from "../mods/work/webhooks.js";
+import { parseTarget, problem, webhookCfg, blockedCount, look, sender, HOLD_MS, RESEND_MS, RETRY_MS, RETRIES } from "../mods/work/webhooks.js";
 
 const CFG = { on: "http://light/on", off: "GET http://light/off" };
 
@@ -66,6 +66,7 @@ test("clearing the addresses while on sends one last off", () => {
 test("one empty address: that change is noted, not sent", () => {
   const r = look(null, { on: "http://x/on", off: "" }, 0, 0);
   assert.equal(r.call, null);
+  assert.equal(r.drop, true);
   assert.equal(r.state.on, false);
 });
 
@@ -94,4 +95,37 @@ test("no answer, or an error answer, is a failure and doesn't block the next cal
   const refused = sender({ log: l => log.push(l), after() {}, fetch: async () => ({ status: 401 }) });
   await refused({ method: "GET", url: "http://x", body: { event: "waiting.on" } });
   assert.match(log[0], /in time/); assert.match(log[1], /401/);
+});
+
+// A sender whose retry timers are run by hand; its timeouts never fire.
+function handRun(answer) {
+  const seen = [], timers = [];
+  const send = sender({ log() {}, after: (ms, fn) => { if (ms === RETRY_MS && !fn.toString().includes("in time")) timers.push(fn); },
+    fetch: async url => { seen.push(url); return answer(seen.length); } });
+  const tick = async () => { timers.splice(0).forEach(fn => fn()); await new Promise(r => setImmediate(r)); };
+  return { seen, timers, send, tick, call: url => ({ method: "GET", url, body: { event: "e" } }) };
+}
+const lost = () => { throw new Error("no route"); };
+
+test("a failed call is tried again until it gets through", async () => {
+  const h = handRun(n => n < 3 ? lost() : { status: 200 });
+  await h.send(h.call("a")); await h.tick(); await h.tick(); await h.tick();
+  assert.deepEqual(h.seen, ["a", "a", "a"]);
+});
+
+test("retries stop after a few, and a busy server's 5xx is retried but a 4xx isn't", async () => {
+  const h = handRun(lost);
+  await h.send(h.call("a")); for (let i = 0; i < RETRIES + 5; i++) await h.tick();
+  assert.equal(h.seen.length, 1 + RETRIES);
+  const busy = handRun(() => ({ status: 503 })); await busy.send(busy.call("a")); assert.equal(busy.timers.length, 1);
+  const no = handRun(() => ({ status: 401 })); await no.send(no.call("a")); assert.equal(no.timers.length, 0);
+});
+
+test("a retry never overtakes a newer state, sent or dropped", async () => {
+  const h = handRun(n => n === 1 ? lost() : { status: 200 });
+  await h.send(h.call("on")); await h.send(h.call("off")); await h.tick();
+  assert.deepEqual(h.seen, ["on", "off"]);
+  const d = handRun(lost);
+  await d.send(d.call("on")); await d.send(null); await d.tick();
+  assert.deepEqual(d.seen, ["on"]);
 });

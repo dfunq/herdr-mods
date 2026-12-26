@@ -13,6 +13,8 @@ export const TICK_MS = 1000;
 export const HOLD_MS = 2000;      // a prompt answered at once (by an auto-approval) never reaches the light
 export const RESEND_MS = 300000;  // the current state is sent again, so a device that restarted catches up
 export const TIMEOUT_MS = 5000;
+export const RETRY_MS = 5000;      // a failed call is tried again, for a network that drops now and then
+export const RETRIES = 6;          // then the next resend gets it
 
 // {method, url} for an address as typed, null when it's empty; throws saying why it can't be used.
 export function parseTarget(value) {
@@ -60,26 +62,26 @@ export function look(state, cfg, waiting, now) {
   if (waiting && !on) return { state: { ...(same ? state : { on: null, sentAt: 0 }), cfg, since }, call: null };
   if (same && state.on === on && now - state.sentAt < RESEND_MS) return { state: { ...state, since }, call: null };
   const to = target(on ? cfg.on : cfg.off);
-  return { state: { cfg, on, since, sentAt: now }, call: to && { ...to, body: body(on ? waiting : 0, now) } };
+  return { state: { cfg, on, since, sentAt: now }, call: to && { ...to, body: body(on ? waiting : 0, now) }, drop: !to };
 }
 
-// Makes the calls one at a time, in order. Only the newest waiting call is kept: an old state is no use to a light.
+// Makes the calls one at a time, in order. Only the newest call is kept: an old state is no use to a light.
+// A failed one is tried again, unless the address refused it (4xx) or a newer state came. send(null) drops what's left.
 // h: { fetch, after(ms, fn), log }. A failure is logged once, without the address (it can hold a token).
 export function sender(h) {
-  let busy = false, next = null, failing = false;
+  let busy = false, next = null, failing = false, newest = 0;
   const once = async call => {
     const request = h.fetch(call.url, call.method === "GET" ? { method: "GET" }
       : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call.body) });
     const late = new Promise((_, fail) => h.after(TIMEOUT_MS, () => fail(new Error("no answer in time"))));
     const r = await Promise.race([request, late]);
-    if (r.status >= 400) throw new Error(`answered ${r.status}`);
+    if (r.status >= 400) throw Object.assign(new Error(`answered ${r.status}`), { refused: r.status < 500 });
   };
-  return async call => {
-    next = call;
-    if (busy) return;
+  const drain = async () => {
     busy = true;
     while (next) {
-      const c = next; next = null;
+      const { call: c, tries } = next, mine = newest;
+      next = null;
       try {
         await once(c);
         if (failing) h.log("webhooks: reached the address again");
@@ -87,8 +89,18 @@ export function sender(h) {
       } catch (e) {
         if (!failing) h.log(`webhooks: ${c.body.event} failed: ${String(e?.message || e).split(c.url).join("the address")}`);
         failing = true;
+        if (!e?.refused && tries < RETRIES) h.after(RETRY_MS, () => {
+          if (mine !== newest) return; // a newer state took over
+          next = { call: c, tries: tries + 1 };
+          if (!busy) drain();
+        });
       }
     }
     busy = false;
+  };
+  return async call => {
+    newest++;
+    next = call ? { call, tries: 0 } : null;
+    if (!busy) await drain();
   };
 }

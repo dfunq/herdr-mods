@@ -252,7 +252,7 @@ export default class Jira extends View {
     cx.timer.every(HOOK_MS, () => {
       const r = hookLook(state, webhookCfg(shared("webhooks")), blockedCount(terminals()), Date.now());
       state = r.state;
-      if (r.call) send(r.call);
+      if (r.call || r.drop) send(r.call);
     });
   }
 
