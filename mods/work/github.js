@@ -1,5 +1,6 @@
 // GitHub tool for the right-side toolbar: open PRs in watched repos (or mine), PR details, watched-repo settings.
 // All data comes from the `gh` CLI (your own login). Watched repos live in shared state "github.watch".
+import { webhookCfg, problem as hookProblem } from "./webhooks.js";
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { exec, home, readTextFile, theme, shared, setShared, openOverlay, closeOverlay, checking, terminals, agents, window, layoutOptions, settings, appHome, run } from "herdr";
@@ -682,7 +683,7 @@ export function installGithub(P) {
 
   // ---- watched repos dialog (an overlay copy with props.ghSettings) ----
   P.ghSettingsInit = function (cx, tab) {
-    this.stTab = ["jira", "github", "linking", "agents", "voice", "sessions", "mods"].includes(tab) ? tab : "jira";
+    this.stTab = ["jira", "github", "linking", "agents", "voice", "sessions", "webhooks", "mods"].includes(tab) ? tab : "jira";
     this.vDelay = InputState.new({ placeholder: "2" });
     this.vPause = InputState.new({ placeholder: "1.2" });
     this.vIdle = InputState.new({ placeholder: "120" });
@@ -701,6 +702,13 @@ export function installGithub(P) {
     this.addInput.on("submit", (_e, cx) => this.addRepo(cx));
     this.relInputs = new Map(); this.relErrors = {}; this.relOff = releaseOff(shared("github.release.off"));
     this.relInputsFor(this.watchSel);
+    const hooks = webhookCfg(shared("webhooks"));
+    this.hookErrors = {}; this.hookInputs = {};
+    for (const k of ["on", "off"]) {
+      const input = this.hookInputs[k] = InputState.new({ placeholder: "http://… (empty = off)" });
+      input.set_value(hooks[k]);
+      input.on("change", (_e, cx) => { if (this.hookErrors[k]) { this.hookErrors[k] = ""; cx.notify(); } });
+    }
     this.ssInputs = new Map();
     this.ssInputsInit();
     if (checking()) return;
@@ -1007,7 +1015,7 @@ export function installGithub(P) {
       .bg(on ? t.accent : t.input).on_click((_e, cx) => { flip(); cx.notify(); })
       .child(div().w(16).h(16).rounded(8).bg("#ffffff").when(on, el => el.ml(16)));
     const tabs = [["jira", "Jira", image("mods/work/icons/jira.svg").w(14).h(14)],
-      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null], ["voice", "Voice", null], ["sessions", "Sessions", null], ["mods", "herdr mods", null]];
+      ["github", "GitHub", svg(GH_ICON).w(14).h(14).text_color(t.foreground)], ["linking", "Linking", null], ["agents", "Agents", null], ["voice", "Voice", null], ["sessions", "Sessions", null], ["webhooks", "Webhooks", null], ["mods", "herdr mods", null]];
     const tabBar = h_flex().px(14).pt(8).flex_none().gap(2).border_b(1).border_color(t.border)
       .children(tabs.map(([k, label, icon]) => {
         const on = this.stTab === k;
@@ -1044,6 +1052,18 @@ export function installGithub(P) {
       body = this.renderVoiceTab(t, heading, note);
     } else if (this.stTab === "sessions") {
       body = this.renderSessionsTab(t, heading, note);
+    } else if (this.stTab === "webhooks") {
+      const field = (k, label) => v_flex().px(4).pb(12).gap(4)
+        .child(div().text_size(12.5).font_semibold().child(label))
+        .child(h_flex().h(30).px(8).rounded(6).border(1).border_color(this.hookErrors[k] ? t.blocked : t.input).bg(t.background).items_center()
+          .child(Input.new(this.hookInputs[k]).flex_1().h_full().text_size(12).text_color(t.foreground)))
+        .when(!!this.hookErrors[k], el => el.child(div().text_size(11).text_color(t.blocked).child(this.hookErrors[k])));
+      body = v_flex()
+        .child(heading("WHEN AN AGENT WAITS ON YOU"))
+        .child(note("herdr calls these web addresses when an agent stops at a prompt (a permission, a question, a sign-in) and when none does any more: for a desk light, a smart plug or a script. An agent that finished or sits idle doesn't count."))
+        .child(field("on", "An agent starts waiting on you"))
+        .child(field("off", "No agent waits on you any more"))
+        .child(note("Called with POST and a small JSON body, or written as GET http://… for a plain GET. Sent again every 5 minutes, while herdr is open. Only how many agents wait leaves this computer. The addresses are kept in herdr's shared.json."));
     } else if (this.stTab === "mods") {
       body = this.renderModsTab(t, heading, note);
     } else if (this.stTab === "agents") {
@@ -1100,6 +1120,10 @@ export function installGithub(P) {
       for (const repo of this.watchSel) if (this.relInputs.has(repo) && !this.relOff.has(repo)) { const f = this.relInputs.get(repo); texts[repo] = { head: f.head.value(), base: f.base.value() }; }
       const { save, errors } = pairsToSave(texts);
       if (Object.keys(errors).length) { this.relErrors = errors; this.stTab = "github"; cx.notify(); return; }
+      const hooks = { on: this.hookInputs.on.value().trim(), off: this.hookInputs.off.value().trim() };
+      this.hookErrors = { on: hookProblem(hooks.on), off: hookProblem(hooks.off) };
+      if (this.hookErrors.on || this.hookErrors.off) { this.stTab = "webhooks"; cx.notify(); return; }
+      setShared("webhooks", hooks);
       // Pairs of repos not watched now are kept, so watching one again brings its pair back.
       const pairs = releaseCfg(shared("github.release"));
       for (const repo of Object.keys(texts)) delete pairs[repo];
