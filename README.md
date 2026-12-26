@@ -128,6 +128,15 @@ Turn the panel off with the **Git** switch in herdr's Settings › Look.
 ## Upgrading: the right bar under the header
 The header now spans the window's full width, and the work toolbar, the Jira and GitHub panel and the git panel sit below it, between the header and the status row (on Windows the window buttons in the header no longer sit beside the side panel). An existing `herdr-work` layout gets a new row, `work-main`, under the header, and the steps move the terminals' `work-body`, `side-git` and `work-panel` into it. Install herdr mods does this (see [Upgrading layouts](#upgrading-layouts)) with a peerlink whose installer knows the `move` step; a block you had already moved somewhere else stays where it is. It also adds the **Tools open in** setting.
 
+## Webhooks: a light when an agent waits on you (0.19.0)
+Work settings › **Webhooks** takes two web addresses: one herdr calls when an agent stops at a prompt (a permission, a question, a sign-in), one it calls when none does any more. Point them at a desk light, a smart plug, Home Assistant or your own script. Both start empty, which is off. An agent that finished or sits idle doesn't count, and a prompt answered within 2 seconds isn't sent.
+
+Each is a POST with a small JSON body, or a plain GET when you write `GET http://…`:
+```json
+{"event": "waiting.on", "source": "herdr", "waiting": 1, "counts": {"blocked": 1}, "ts": "2027-01-01T09:00:00.000Z"}
+```
+`event` is `waiting.on` or `waiting.off`. Only the count leaves your computer, never an agent's name or what it asked. The state is sent again every 5 minutes while herdr is open, so a device that restarted catches up, and one that hears nothing for longer can tell herdr is closed or the network is down. It needs the work toolbar in your layout. peerlink has webhooks of its own, for questions and approvals sent to your chat: a receiver that takes both should keep a state per `source` (peerlink sends none).
+
 ## Settings: Look for what's on screen, Work settings for accounts and lists (0.10.6)
 The **Jira**, **GitHub** and **Git** on/off switches moved from the work panel's Settings › Integrations to herdr's Settings › Look, after the other `herdr-work` options. The panel's own settings, now called **Work settings** (the ⚙ in the work toolbar), keep what Look can't hold: the max Jira tickets, watched repos, linking and the default agent. An integration you turned off in the old tab stays off until you pick in Look; from then on the Look switch decides. Install herdr mods adds the switches to an existing `herdr-work` (steps `integrations-to-look: option …`), leaving any you already have alone.
 

@@ -7,9 +7,10 @@ import { statusGroups, boardColumns, transitionTo, sortIssues, ORDERS } from "./
 import { suggest, accept as acceptSuggestion, contextFrom, cheatSheet, jqlError, isJqlError } from "./jql.js";
 import { search, getIssue, onWindows, transitions as jiraTransitions, transition as jiraTransition, comment as jiraComment, siteOf, NO_TWG, NO_LOGIN, TIMEOUT, WRITE_MS } from "./twg.js";
 import { runPeerlink } from "./peerlink.js";
+import { TICK_MS as HOOK_MS, webhookCfg, blockedCount, look as hookLook, sender as hookSender } from "./webhooks.js";
 import { parse as voiceParse, chip as voiceChip, line as voiceLine, focusTarget, RESULT_S } from "./voice-state.js";
 import { pickSource, herdrStatePath, peerlinkStatePath, runVoice, PEERLINK } from "./voice-source.js";
-import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused, layoutOptions } from "herdr";
+import { exec, home, readTextFile, theme, run, checking, nextCommand, props, openOverlay, closeOverlay, hc, notify, shared, setShared, window, layout, settings, panes, focused, layoutOptions, terminals } from "herdr";
 
 const STRIP = 48;
 const DIR = () => `${home()}/.herdr-jira`;
@@ -240,7 +241,19 @@ export default class Jira extends View {
     // The toolbar's copy carries open tool panes along to the tab you switch to (toolsFollow).
     if (!this.paneTool && !this.boardTab && !checking()) cx.timer.every(500, () => this.follow());
     if (!this.paneTool && !this.boardTab && !checking()) this.voiceInit(cx);
+    if (!this.paneTool && !this.boardTab && !checking()) this.webhooksInit(cx);
     cx.timer.every(15000, cx => { if (shown() && !this.boardHidden() && Date.now() - (this.loadedAt || 0) >= 120000) this.load(cx); });
+  }
+
+  // Webhooks (webhooks.js, set in Work settings › Webhooks): the toolbar's copy alone calls them, hidden window or not.
+  webhooksInit(cx) {
+    const send = hookSender({ fetch, after: (ms, fn) => cx.timer.after(ms, fn), log: line => console.log(line) });
+    let state = null;
+    cx.timer.every(HOOK_MS, () => {
+      const r = hookLook(state, webhookCfg(shared("webhooks")), blockedCount(terminals()), Date.now());
+      state = r.state;
+      if (r.call) send(r.call);
+    });
   }
 
   // True for the board block in the layout's "view" stack while the terminals show.
